@@ -6,31 +6,25 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Qt, QThreadPool, Signal, Slot
-from PySide6.QtWidgets import QGridLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QGridLayout, QPushButton, QWidget, QFileDialog, QProgressDialog
 
 from signal_app.signal_analyzer import SignalAnalyzer
 from signal_app.signal_window_chart_widget import SignalWindowChartWidget
+from signal_app.signal_converter import SignalConverter
 from signal_app.worker import Worker
 
 
 class SignalAppWidget(QWidget):
-    # File path for the signal data
     signal_path: Path | None = None
 
-    # Signals for SignalAnalyzer callbacks
     chart_set_axis_y = Signal(float, float)
     chart_update_data = Signal(np.ndarray, np.ndarray)
 
     def __init__(self):
         super().__init__()
 
-        # Create a signal chart
         self.signal_window_chart = SignalWindowChartWidget()
 
-        # Connect the chart to the chart handling signals.
-        # Make these blocking queued connections. Signal analyzer thread will stop and wait until the emitted signal
-        # finishes. This prevents problems arising from signal analyzer analyzing faster than the chart can show the
-        # signal.
         self.chart_set_axis_y.connect(
             self.signal_window_chart.set_axis_y, type=Qt.BlockingQueuedConnection
         )
@@ -38,69 +32,99 @@ class SignalAppWidget(QWidget):
             self.signal_window_chart.replace_array, type=Qt.BlockingQueuedConnection
         )
 
-        # Add buttons to start and stop the signal analyzer.
         self.start_button = QPushButton("Start")
         self.stop_button = QPushButton("Stop")
         self.previous_window_button = QPushButton("Previous window")
         self.next_window_button = QPushButton("Next window")
+        self.open_csv_button = QPushButton("Open CSV")
 
-        # Connect the buttons' pressed-signal to the appropriate methods
+        self.previous_window_button.setEnabled(False)
+        self.next_window_button.setEnabled(False)
+
+        self.open_csv_button.pressed.connect(self.open_csv_file)
         self.start_button.pressed.connect(self.start_signal_analyser)
         self.stop_button.pressed.connect(self.stop_signal_analyser)
-        self.previous_window_button.pressed.connect(
-            self.previous_window_signal_analyzer
-        )
+        self.previous_window_button.pressed.connect(self.previous_window_signal_analyzer)
         self.next_window_button.pressed.connect(self.next_window_signal_analyzer)
 
-        # Create a simple layout for the widgets
-        self.layout = QGridLayout(self)
-        self.layout.addWidget(self.start_button, 0, 0)
-        self.layout.addWidget(self.stop_button, 0, 1)
-        self.layout.addWidget(self.previous_window_button, 1, 0)
-        self.layout.addWidget(self.next_window_button, 1, 1)
-        self.layout.addWidget(self.signal_window_chart, 2, 0, 1, 2)
+        self.grid_layout = QGridLayout(self)
+        self.grid_layout.addWidget(self.open_csv_button, 0, 2)
+        self.grid_layout.addWidget(self.start_button, 0, 0)
+        self.grid_layout.addWidget(self.stop_button, 0, 1)
+        self.grid_layout.addWidget(self.previous_window_button, 1, 0)
+        self.grid_layout.addWidget(self.next_window_button, 1, 1)
+        self.grid_layout.addWidget(self.signal_window_chart, 2, 0, 1, 3)
 
-        # Prepare a thread pool and an instance of the signal analyzer.
         self.threadpool = QThreadPool.globalInstance()
         self.signal_analyzer = SignalAnalyzer()
+        self.conversion_progress: QProgressDialog | None = None
+
+    @Slot()
+    def open_csv_file(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select signal CSV or NPY file",
+            "",
+            "Signal files (*.csv *.npy);;All files (*)",
+        )
+        if file_path:
+            path = Path(file_path)
+            if path.suffix.lower() == ".csv":
+                npy_path = path.with_suffix(".npy")
+                if npy_path.is_file():
+                    self.set_signal_path(npy_path)
+                else:
+                    self._run_auto_conversion(path, npy_path)
+            else:
+                self.set_signal_path(path)
+
+    def _run_auto_conversion(self, source_path: Path, target_path: Path):
+        self.conversion_progress = QProgressDialog(
+            "Converting large CSV to fast binary format...", "Cancel", 0, 100, self
+        )
+        self.conversion_progress.setWindowModality(Qt.WindowModal)
+
+        converter = SignalConverter()
+        worker = Worker(
+            converter.start,
+            source_signal_path=source_path,
+            target_signal_path=target_path,
+        )
+        worker.signals.progress.connect(self.conversion_progress.setValue)
+        worker.signals.result.connect(lambda success: self._auto_conversion_finished(success, target_path))
+        self.conversion_progress.canceled.connect(converter.cancel)
+        self.conversion_progress.setValue(0)
+        self.threadpool.start(worker)
+
+    def _auto_conversion_finished(self, finished_successfully: bool, target_path: Path):
+            if self.conversion_progress:
+                self.conversion_progress.close()
+                self.conversion_progress = None
+
+            if finished_successfully:
+                print(f"Conversion complete. Loading signal from: {target_path}")
+                self.set_signal_path(target_path)
+            else:
+                print("Conversion failed or was cancelled.")
 
     def set_signal_path(self, signal_path: Path):
         self.signal_path = signal_path
-        if self.signal_path and self.signal_path.suffix == ".npy":
+        self.signal_analyzer.x = 0
+
+        self.previous_window_button.setEnabled(False)
+        self.next_window_button.setEnabled(False)
+
+        if self.signal_path and self.signal_path.suffix.lower() == ".npy":
             self.previous_window_button.setEnabled(True)
             self.next_window_button.setEnabled(True)
-
             self.current_window_signal_analyzer()
-        else:
-            self.previous_window_button.setEnabled(False)
-            self.next_window_button.setEnabled(False)
 
     @Slot()
     def start_signal_analyser(self):
-        """
-        Starts a signal analyzer in a worker thread, passes the signal file path
-        and connects the appropriate signals.
-        """
-
-        # Create an instance of Worker that will run the signal analyzer's main
-        # loop when the thread is started. Pass the signal callbacks.
-        worker = Worker(
-            self.signal_analyzer.start,
-            signal_path=self.signal_path,
-            set_chart_axis_y=self.chart_set_axis_y,
-            update_chart=self.chart_update_data,
-        )
-
-        # Worker-class defines a "signals"-field that is a WorkerSignal-instance.
-        # Worker instances will emit following signals in response the
-        # runner-function (see Worker and WorkerSignals for their meanings).
-        #
-        # worker.signals.result.connect(self.print_output)
-        # worker.signals.finished.connect(self.thread_complete)
-        # worker.signals.progress.connect(self.progress_fn)
-
-        # Start the worker thread in the thread pool
-        self.threadpool.start(worker)
+        if not self.signal_path:
+            return
+        # Jos Start-nappia halutaan käyttää ikkunan lataamiseen tai tarkasteluun
+        self.current_window_signal_analyzer()
 
     @Slot()
     def stop_signal_analyser(self):
@@ -108,6 +132,8 @@ class SignalAppWidget(QWidget):
 
     @Slot()
     def current_window_signal_analyzer(self):
+        if not self.signal_path:
+            return
         worker = Worker(
             self.signal_analyzer.current_window,
             signal_path=self.signal_path,
@@ -119,6 +145,8 @@ class SignalAppWidget(QWidget):
 
     @Slot()
     def previous_window_signal_analyzer(self):
+        if not self.signal_path:
+            return
         worker = Worker(
             self.signal_analyzer.previous_window,
             signal_path=self.signal_path,
@@ -130,6 +158,8 @@ class SignalAppWidget(QWidget):
 
     @Slot()
     def next_window_signal_analyzer(self):
+        if not self.signal_path:
+            return
         worker = Worker(
             self.signal_analyzer.next_window,
             signal_path=self.signal_path,

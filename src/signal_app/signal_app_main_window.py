@@ -1,9 +1,5 @@
 # SPDX-FileCopyrightText: 2023 Joni Hyttinen <joni.hyttinen@uef.fi>
-#
 # SPDX-License-Identifier: MIT
-
-# https://doc.qt.io/qtforpython-6/tutorials/index.html
-# https://doc.qt.io/qtforpython-6/tutorials/expenses/expenses.html
 
 import logging
 import sys
@@ -45,6 +41,9 @@ class SignalAppMainWindow(QMainWindow):
         self.signal_app_widget = SignalAppWidget()
         self.setCentralWidget(self.signal_app_widget)
         self.setWindowTitle("Signal app template")
+        
+        # Pidetään progress dialogia tallessa tässä
+        self.conversion_progress: QProgressDialog | None = None
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self.signal_app_widget.stop_signal_analyser()
@@ -55,22 +54,73 @@ class SignalAppMainWindow(QMainWindow):
         signal_path, self.selected_open_filter = QFileDialog.getOpenFileName(
             self,
             self.tr("Open Industrial Project signal file"),
-            str(self.last_dir),  # ok, Qt seems to like path strings
+            str(self.last_dir),
             self.tr("Signal files (*.csv *.npy)"),
             self.selected_open_filter,
         )
-        signal_path = Path(signal_path)  # but I like pathlib.Path
+        if not signal_path:
+            return
+
+        signal_path = Path(signal_path)
         self.last_dir = signal_path.parent
-        self.signal_path = signal_path
-        self.signal_app_widget.set_signal_path(signal_path)
-        logger.debug("Opened file '%s'", signal_path)
+
+        # Jos käyttäjä valitsi CSV-tiedoston, tarkistetaanko onko .npy olemassa
+        if signal_path.suffix.lower() == ".csv":
+            npy_path = signal_path.with_suffix(".npy")
+            if npy_path.is_file():
+                # Binääri löytyy valmiina! Käytetään suoraan sitä.
+                logger.debug("Found existing binary cache: '%s'", npy_path)
+                self.signal_path = npy_path
+                self.signal_app_widget.set_signal_path(npy_path)
+            else:
+                # Binääriä ei vielä ole -> Tehdään automaattinen muunnos
+                logger.debug("Binary cache not found. Auto-converting CSV to .npy...")
+                self.signal_path = signal_path
+                self._run_auto_conversion(signal_path, npy_path)
+        else:
+            # Käyttäjä valitsi suoraan .npy-tiedoston
+            self.signal_path = signal_path
+            self.signal_app_widget.set_signal_path(signal_path)
+            logger.debug("Opened binary file '%s'", signal_path)
+
+    def _run_auto_conversion(self, source_path: Path, target_path: Path):
+        self.conversion_progress = QProgressDialog(
+            "Converting large CSV to fast binary format (first time only)...", 
+            "Cancel", 0, 100, self
+        )
+        self.conversion_progress.setWindowModality(Qt.WindowModal)
+
+        threadpool = QThreadPool.globalInstance()
+        converter = SignalConverter()
+        worker = Worker(
+            converter.start,
+            source_signal_path=source_path,
+            target_signal_path=target_path,
+        )
+        worker.signals.progress.connect(self.conversion_progress.setValue)
+        worker.signals.result.connect(lambda success: self._auto_conversion_finished(success, target_path))
+        self.conversion_progress.canceled.connect(converter.cancel)
+        self.conversion_progress.setValue(0)
+        threadpool.start(worker)
+
+    def _auto_conversion_finished(self, finished_successfully: bool, target_path: Path):
+        if self.conversion_progress:
+            self.conversion_progress.close()
+            self.conversion_progress = None
+
+        if finished_successfully:
+            logger.debug("Auto-conversion finished successfully. Opening binary file.")
+            self.signal_path = target_path
+            self.signal_app_widget.set_signal_path(target_path)
+        else:
+            logger.debug("Auto-conversion was cancelled.")
 
     def file_convert_action(self):
         # Convert requires a CSV-file.
         if not self.signal_path or self.signal_path.suffix != ".csv":
             logger.debug(
                 "File->Convert: loaded file '%s' is not a CSV-file.",
-                self.signal_path.name,
+                self.signal_path.name if self.signal_path else "None",
             )
             return
 
@@ -87,37 +137,32 @@ class SignalAppMainWindow(QMainWindow):
 
         self.converted_signal_path = Path(converted_signal_path)
 
-        # Prepare a modal progress dialog. QProgressDialog shows a label, progress bar, and a cancel button.
-        # Modal dialogs block the application underneath, and we don't need to worry about user trying to
-        # use the other actions within the user interface. The progress bar will close automatically when
-        # progress reaches 100 % (i.e., when method call progress.setValue(100) is performed).
-        progress = QProgressDialog(
+        self.conversion_progress = QProgressDialog(
             "Converting to binary format...", "Cancel", 0, 100, self
         )
-        progress.setWindowModality(Qt.WindowModal)
+        self.conversion_progress.setWindowModality(Qt.WindowModal)
 
-        # Get a threadpool
         threadpool = QThreadPool.globalInstance()
-
-        # Prepare a signal converter thread. The thread emit progress signals to update the progress dialog.
-        # Start the thread after everything has been set up.
         converter = SignalConverter()
         worker = Worker(
             converter.start,
             source_signal_path=self.signal_path,
             target_signal_path=self.converted_signal_path,
         )
-        worker.signals.progress.connect(progress.setValue)
+        worker.signals.progress.connect(self.conversion_progress.setValue)
         worker.signals.result.connect(self._converter_finished)
-        progress.canceled.connect(converter.cancel)
-        progress.setValue(0)
+        self.conversion_progress.canceled.connect(converter.cancel)
+        self.conversion_progress.setValue(0)
         threadpool.start(worker)
         logger.debug("File->Convert: conversion process launched")
 
     def _converter_finished(self, finished_successfully: bool):
+        if self.conversion_progress:
+            self.conversion_progress.close()
+            self.conversion_progress = None
+
         if finished_successfully:
             logger.debug("File->Convert: conversion finished successfully.")
-            # Set the converted signal file as our active signal file.
             self.signal_path = self.converted_signal_path
             self.signal_app_widget.set_signal_path(self.signal_path)
         else:
