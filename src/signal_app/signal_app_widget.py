@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2023 Joni Hyttinen <joni.hyttinen@uef.fi>
+# SPDX-FileContributor: 2019 Martin Fitzpatrick
+#
+# SPDX-License-Identifier: MIT
 from pathlib import Path
 
 import numpy as np
@@ -10,17 +14,20 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QVBoxLayout,
     QWidget,
+    QFileDialog,
+    QProgressDialog,
 )
 
 from signal_app.signal_analyzer import SignalAnalyzer
 from signal_app.signal_window_chart_widget import SignalWindowChartWidget
+from signal_app.signal_converter import SignalConverter
 from signal_app.worker import Worker
 
 
 class SignalAppWidget(QWidget):
     signal_path: Path | None = None
 
-# updating chart axis
+    # updating chart axis
     chart_set_axis_y = Signal(float, float)
     chart_update_data = Signal(np.ndarray, np.ndarray)
 
@@ -29,9 +36,7 @@ class SignalAppWidget(QWidget):
     def __init__(self):
         super().__init__()
 
-
-       ## Color scheme 
-
+        ## Color scheme 
         self.main_color = "#07576D"
         self.secondary_color = "#34949B"
         self.light_color = "#BFDDE0"
@@ -39,7 +44,6 @@ class SignalAppWidget(QWidget):
         self.highlight_color = "#FFB45B"
 
         # Layout
-
         self.main_layout = QHBoxLayout(self)
         self.main_layout.setContentsMargins(8, 8, 8, 8)
         self.main_layout.setSpacing(15)
@@ -53,9 +57,7 @@ class SignalAppWidget(QWidget):
             """
         )
 
-
         # Sidebar
-
         self.sidebar = QFrame()
         self.sidebar.setFixedWidth(180)
 
@@ -85,11 +87,8 @@ class SignalAppWidget(QWidget):
         )
 
         self.sidebar_layout.addWidget(self.sidebar_title)
-
         
         # BUTTONS
-        
-
         self.open_file_button = QPushButton("Open signal file")
         self.start_button = QPushButton("Start analysis")
         self.stop_button = QPushButton("Stop")
@@ -148,7 +147,6 @@ class SignalAppWidget(QWidget):
         self.sidebar_layout.addStretch()
 
         # File label to show the loaded signal file
-
         self.file_label = QLabel("No signal file loaded")
         self.file_label.setWordWrap(True)
 
@@ -165,15 +163,13 @@ class SignalAppWidget(QWidget):
         self.sidebar_layout.addWidget(self.file_label)
 
         # Content widget to hold the chart and info boxes
-
         self.content_widget = QWidget()
 
         self.content_layout = QVBoxLayout(self.content_widget)
         self.content_layout.setContentsMargins(0, 0, 0, 0)
         self.content_layout.setSpacing(15)
 
-       # Header label for the content area
-
+        # Header label for the content area
         self.header_label = QLabel("Dashboard")
 
         self.header_label.setStyleSheet(
@@ -188,9 +184,7 @@ class SignalAppWidget(QWidget):
 
         self.content_layout.addWidget(self.header_label)
 
-
         # Chart frame to hold the signal chart
-
         self.chart_frame = QFrame()
 
         self.chart_frame.setStyleSheet(
@@ -233,8 +227,7 @@ class SignalAppWidget(QWidget):
             stretch=1,
         )
 
-      # Info boxes to show peaks found, current range, and analysis status
-
+        # Info boxes to show peaks found, current range, and analysis status
         self.info_layout = QHBoxLayout()
         self.info_layout.setSpacing(15)
 
@@ -262,16 +255,14 @@ class SignalAppWidget(QWidget):
 
         self.content_layout.addLayout(self.info_layout)
 
-       # Main layout to hold the sidebar and content area
-
+        # Main layout to hold the sidebar and content area
         self.main_layout.addWidget(self.sidebar)
         self.main_layout.addWidget(
             self.content_widget,
             stretch=1,
         )
 
-        #Chart signals to update the chart in the main thread
-
+        # Chart signals to update the chart in the main thread
         self.chart_set_axis_y.connect(
             self.signal_window_chart.set_axis_y,
             type=Qt.BlockingQueuedConnection,
@@ -282,16 +273,11 @@ class SignalAppWidget(QWidget):
             type=Qt.BlockingQueuedConnection,
         )
 
-        # NEW:
-        # update Current range whenever new data is sent to chart
         self.chart_update_data.connect(
             self.update_current_range
         )
 
-        
         # BUTTON CONNECTIONS
-        
-
         self.open_file_button.clicked.connect(
             self.open_file_requested.emit
         )
@@ -315,16 +301,10 @@ class SignalAppWidget(QWidget):
         self.previous_window_button.setEnabled(False)
         self.next_window_button.setEnabled(False)
 
-       
         # ANALYZER 
-        
-
         self.threadpool = QThreadPool.globalInstance()
         self.signal_analyzer = SignalAnalyzer()
-
-    
-    # INFO BOX
-    
+        self.conversion_progress: QProgressDialog | None = None
 
     def create_info_box(
         self,
@@ -387,13 +367,57 @@ class SignalAppWidget(QWidget):
 
         return frame
 
-   
-    # SIGNAL FILE
-    
+    # SIGNAL FILE HANDLING & AUTO-CONVERSION
+    def open_csv_file(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select signal CSV or NPY file",
+            "",
+            "Signal files (*.csv *.npy);;All files (*)",
+        )
+        if file_path:
+            path = Path(file_path)
+            if path.suffix.lower() == ".csv":
+                npy_path = path.with_suffix(".npy")
+                if npy_path.is_file():
+                    self.set_signal_path(npy_path)
+                else:
+                    self._run_auto_conversion(path, npy_path)
+            else:
+                self.set_signal_path(path)
+
+    def _run_auto_conversion(self, source_path: Path, target_path: Path):
+        self.conversion_progress = QProgressDialog(
+            "Converting large CSV to fast binary format...", "Cancel", 0, 100, self
+        )
+        self.conversion_progress.setWindowModality(Qt.WindowModal)
+
+        converter = SignalConverter()
+        worker = Worker(
+            converter.start,
+            source_signal_path=source_path,
+            target_signal_path=target_path,
+        )
+        worker.signals.progress.connect(self.conversion_progress.setValue)
+        worker.signals.result.connect(lambda success: self._auto_conversion_finished(success, target_path))
+        self.conversion_progress.canceled.connect(converter.cancel)
+        self.conversion_progress.setValue(0)
+        self.threadpool.start(worker)
+
+    def _auto_conversion_finished(self, finished_successfully: bool, target_path: Path):
+        if self.conversion_progress:
+            self.conversion_progress.close()
+            self.conversion_progress = None
+
+        if finished_successfully:
+            print(f"Conversion complete. Loading signal from: {target_path}")
+            self.set_signal_path(target_path)
+        else:
+            print("Conversion failed or was cancelled.")
 
     def set_signal_path(self, signal_path: Path):
-
         self.signal_path = signal_path
+        self.signal_analyzer.x = 0
 
         self.file_label.setText(
             f"Loaded:\n{signal_path.name}"
@@ -407,34 +431,23 @@ class SignalAppWidget(QWidget):
             "--:-- - --:--"
         )
 
-        if (
-            self.signal_path
-            and self.signal_path.suffix == ".npy"
-        ):
+        self.previous_window_button.setEnabled(False)
+        self.next_window_button.setEnabled(False)
+
+        if self.signal_path and self.signal_path.suffix.lower() == ".npy":
             self.previous_window_button.setEnabled(True)
             self.next_window_button.setEnabled(True)
-
             self.current_window_signal_analyzer()
 
-        else:
-            self.previous_window_button.setEnabled(False)
-            self.next_window_button.setEnabled(False)
-
-    
-    # UPDATE CURRENT RANGE
-    # Update the current range label based on the x and y data sent to the chart
-    
     @Slot(np.ndarray, np.ndarray)
     def update_current_range(
         self,
         x: np.ndarray,
         y: np.ndarray,
     ):
-
         if x.size == 0 or y.size == 0:
             return
 
-        # Only use points where the signal actually contains data
         valid = np.isfinite(y)
 
         if not np.any(valid):
@@ -450,7 +463,6 @@ class SignalAppWidget(QWidget):
             np.max(valid_x)
         )
 
-        # Do not show negative time
         start_seconds = max(
             0.0,
             start_seconds,
@@ -467,19 +479,12 @@ class SignalAppWidget(QWidget):
             f"{self.format_time(end_seconds)}"
         )
 
-    
-    # Start signal analyzer
-    
-
     @Slot()
     def start_signal_analyser(self):
-
         if self.signal_path is None:
-
             self.status_value_label.setText(
                 "No signal loaded"
             )
-
             return
 
         self.status_value_label.setText(
@@ -499,27 +504,17 @@ class SignalAppWidget(QWidget):
 
         self.threadpool.start(worker)
 
-    
-    # STOP
-    # Stop the signal analyzer and update the status label
-
     @Slot()
     def stop_signal_analyser(self):
-
         self.signal_analyzer.stop()
-
         self.status_value_label.setText(
             "Stopped"
         )
 
-    
-    # CURRENT WINDOW BUTTON
-    # Update the chart with the current window of the signal analyzer
-   
-
     @Slot()
     def current_window_signal_analyzer(self):
-
+        if not self.signal_path:
+            return
         worker = Worker(
             self.signal_analyzer.current_window,
             signal_path=self.signal_path,
@@ -533,14 +528,10 @@ class SignalAppWidget(QWidget):
 
         self.threadpool.start(worker)
 
-    
-    # PREVIOUS WINDOW BUTTON
-    # Update the chart with the previous window of the signal analyzer
-    
-
     @Slot()
     def previous_window_signal_analyzer(self):
-
+        if not self.signal_path:
+            return
         worker = Worker(
             self.signal_analyzer.previous_window,
             signal_path=self.signal_path,
@@ -554,12 +545,10 @@ class SignalAppWidget(QWidget):
 
         self.threadpool.start(worker)
 
-  
-    # NEXT WINDOW BUTTON
-    
     @Slot()
     def next_window_signal_analyzer(self):
-
+        if not self.signal_path:
+            return
         worker = Worker(
             self.signal_analyzer.next_window,
             signal_path=self.signal_path,
@@ -573,13 +562,8 @@ class SignalAppWidget(QWidget):
 
         self.threadpool.start(worker)
 
-    
-    # WINDOW UPDATED
-    
-
     @Slot()
     def _updated_window_signal_analyzer(self):
-
         self.previous_window_button.setEnabled(
             self.signal_analyzer.has_previous_window()
         )
@@ -588,37 +572,24 @@ class SignalAppWidget(QWidget):
             self.signal_analyzer.has_next_window()
         )
 
-    
-    # ANALYSIS FINISHED
-    
     @Slot()
     def analysis_finished(self):
-
         self.status_value_label.setText(
             "Finished"
         )
-
-   
-    # PEAK COUNT
-   
 
     def set_peak_count(
         self,
         peak_count: int,
     ):
-
         self.peaks_value_label.setText(
             str(peak_count)
         )
-
-    # TIME FORMAT
-
 
     def format_time(
         self,
         seconds: float,
     ) -> str:
-
         seconds = max(
             0,
             int(seconds),

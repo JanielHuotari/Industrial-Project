@@ -1,32 +1,22 @@
-import csv
+# SPDX-FileCopyrightText: 2023 Joni Hyttinen <joni.hyttinen@uef.fi>
+# SPDX-License-Identifier: MIT
+import logging
+import time
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from PySide6.QtCore import Signal
+
+logger = logging.getLogger(__name__)
 
 
 class SignalConverter:
-    """Convert a CSV-signal file into a binary data file.
-
-    This SignalConverter is intended to be run as a thread within an instance of the `Worker`-class.
-    Usage example:
-         # Get a thread pool
-         threadpool = QThreadPool.globalInstance()
-
-         # Create a SignalConverter instance
-         converter = SignalConverter()
-
-         # Prepare a Worker instance with `start`-method as the thread entry point
-         worker = Worker(converter.start, source_signal_path=self.signal_path, target_signal_path=signal_path)
-
-         # Connect worker's progress signal into a progress bar or dialog
-         worker.signals.progress.connect(progress.setValue)
-
-         # Start the thread
-         threadpool.start(worker)
+    """
+    CSV to binary converter using Pandas C-engine and chunked reading,
+    with performance logging and timing metrics.
     """
 
-    # Flag to indicate the conversion process should be cancelled.
     cancelled: bool = False
 
     def cancel(self):
@@ -40,67 +30,100 @@ class SignalConverter:
     ) -> bool:
         self.cancelled = False
 
-        # Make sure the progress is at 0 %
         if progress_callback:
             progress_callback.emit(0)
 
-        # This is terrible: read each row from the file to count the number of rows
+        start_time = time.perf_counter()
+        logger.debug("Starting Pandas conversion for '%s'", source_signal_path.name)
+
+        # 1. Fast row count using raw byte reading
         row_count = 0
-        with source_signal_path.open() as source_signal_file:
-            reader = csv.reader(source_signal_file)
-            next(reader)
-            for row in csv.reader(source_signal_file):
-                if not row:
-                    continue
-                row_count += 1
+        buffer_size = 1024 * 1024 * 10  # 10 MB buffer
+        try:
+            with source_signal_path.open("rb") as f:
+                f.readline()  # Skip header
+                while chunk := f.read(buffer_size):
+                    row_count += chunk.count(b'\n')
+                    if self.cancelled:
+                        return False
+        except Exception as e:
+            logger.error("Error counting rows: %s", e)
+            return False
 
-                # Was the process cancelled during our reading?
-                if self.cancelled:
-                    return False
+        if row_count == 0:
+            logger.error("CSV file is empty.")
+            return False
 
-        # Open a memory mapped binary file for writing. Set data type to 16-bit integers. Save both adc1 and adc2
-        # in their own columns as in the original file. Order refers to C and Fortran conventions of multidimensional
-        # array layouts: C uses row-major and Fortran column-major layouts (see f.ex. Wikipedia article on the topic
-        # https://en.wikipedia.org/wiki/Row-_and_column-major_order).
-        # NOTE: the binary file will not contain dtype, shape, or order information. They must be supplied manually.
-        data = np.memmap(
-            target_signal_path,
-            dtype=np.int16,
-            mode="w+",
-            offset=0,
-            shape=(row_count, 2),
-            order="C",
-        )
+        logger.debug("Total rows to convert: {:,}", row_count)
 
-        # Read the CSV-file row-by-row writing it into the binary data file. This approach is slow, but it allows full
-        # control of the reading process - every 50000 points or 1 second of data, the progress bar is updated.
-        # Using some other reader that allows larger chunks could be more efficient than this.
-        with source_signal_path.open() as source_signal_file:
-            reader = csv.reader(source_signal_file)
-            next(reader)
-            for index, row in enumerate(reader):
-                if not row:
-                    continue
-                data[index, :] = row
-                if index % (50000 * 60) == 0:
-                    # Force the data array to write changes to disk. This presumably happens automatically too at
-                    # implementation-defined points, but this the API provided to the numpy users.
-                    data.flush()
-                if progress_callback and index % 50000 == 0:
-                    progress_callback.emit((index / row_count) * 100)
+        # 2. Create memory-mapped target file
+        try:
+            data = np.memmap(
+                target_signal_path,
+                dtype=np.int16,
+                mode="w+",
+                offset=0,
+                shape=(row_count, 2),
+                order="C",
+            )
+        except Exception as e:
+            logger.error("Failed to create memory map: %s", e)
+            return False
 
+        # 3. Read and write using Pandas chunked reader (C-optimized)
+        chunk_size = 500_000
+        written_rows = 0
+
+        try:
+            chunk_iter = pd.read_csv(
+                source_signal_path,
+                chunksize=chunk_size,
+                header=0,
+                usecols=[0, 1],
+                dtype=np.int16
+            )
+
+            for chunk_df in chunk_iter:
                 if self.cancelled:
                     del data
-                    target_signal_path.unlink()  # Remove the binary data file
+                    if target_signal_path.is_file():
+                        target_signal_path.unlink()
                     return False
 
-        data.flush()  # again, once more force the array to write changes to disk
-        if not self.cancelled and progress_callback:
-            # Finish the progress bar.
-            progress_callback.emit(100)
-        if self.cancelled and progress_callback:
+                batch_arr = chunk_df.to_numpy(dtype=np.int16)
+                batch_len = batch_arr.shape[0]
+
+                data[written_rows:written_rows + batch_len, :] = batch_arr
+                written_rows += batch_len
+
+                if progress_callback:
+                    progress_percent = int((written_rows / row_count) * 100)
+                    progress_callback.emit(min(progress_percent, 100))
+
+            data.flush()
             del data
-            target_signal_path.unlink()
-            progress_callback.emit(0)
+
+        except Exception as e:
+            logger.error("Error during Pandas CSV conversion: %s", e)
+            if target_signal_path.is_file():
+                target_signal_path.unlink()
+            return False
+
+        # Laske kokonaisaika ja tulosta näyttävät tilastot terminaaliin
+        elapsed_time = time.perf_counter() - start_time
+        file_size_gb = source_signal_path.stat().st_size / (1024**3)
+        
+        print("\n" + "="*50)
+        print(" 🚀 BINARY CONVERSION COMPLETED SUCCESSFULLY")
+        print("="*50)
+        print(f" Source file      : {source_signal_path.name} ({file_size_gb:.2f} GB)")
+        print(f" Target file      : {target_signal_path.name}")
+        print(f" Rows converted   : {row_count:,}")
+        print(f" Total time       : {elapsed_time:.2f} seconds")
+        print(f" Processing speed : {row_count / elapsed_time:,.0f} rows/sec")
+        print("="*50 + "\n")
+
+        if progress_callback:
+            progress_callback.emit(100)
 
         return not self.cancelled
