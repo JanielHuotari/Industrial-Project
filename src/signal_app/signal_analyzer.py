@@ -19,7 +19,7 @@ class SignalAnalyzer:
     def __init__(self):
         self.signal_path = None
         self.running = False
-        self.window_size = 600 * 50000  # 10 minutes of signal (50k samples/sec)
+        self.window_size = 100 * 50000  # 100 seconds of signal (50k samples/sec)
         self.x = 0
         self.max_x = 0
         self.y_min = np.inf

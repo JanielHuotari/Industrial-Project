@@ -54,7 +54,7 @@ class SignalConverter:
             logger.error("CSV file is empty.")
             return False
 
-        logger.debug("Total rows to convert: {:,}", row_count)
+        logger.debug(f"Total rows to convert: {row_count:,}")
 
         # 2. Create memory-mapped target file
         try:
