@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import Signal
+from signal_app.signal_processor import SignalProcessor
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +20,7 @@ class SignalAnalyzer:
     def __init__(self):
         self.signal_path = None
         self.running = False
-        self.window_size = 100 * 50000  # 100 seconds of signal (50k samples/sec)
+        self.window_size = 60 * 50000  # 10 seconds of signal
         self.x = 0
         self.max_x = 0
         self.y_min = np.inf
@@ -77,20 +78,45 @@ class SignalAnalyzer:
         update_chart: Signal | None = None,
         progress_callback: Signal | None = None,
     ):
-        """Loads a specific window of the signal and pushes it to the chart."""
-        self.signal_path = signal_path
+        """Loads a specific window of the signal, applies preprocessing, detects peaks, and pushes data to the chart."""
         
+        # ---> TARKISTETAAN ONKO KYSEESSÄ UUSI TIEDOSTO JA HAETAAN GLOBAALI MAKSIMI <---
+        if self.signal_path != signal_path:
+            self.signal_path = signal_path
+            self.y_min = 0.0
+            
+            signal = self._get_memmap_signal()
+            if signal is not None:
+                self.max_x = signal.shape[0]
+                global_max = float(np.max(signal[:, 1]))
+                
+                # Lasketaan kattoa hieman alemmas, esim. 1800.0 (tai sopivammaksi todettu arvo)
+                self.y_max = max(1800.0, global_max * 0.75)  # Säädä tätä tarvittaessa
+            else:
+                self.y_max = 1800.0
+        # --------------------------------------------------------------------------
+
         # Get data slice
         raw_x, raw_y = self._read_signal_at(start_x, end_x)
         
-        # Convert x to seconds (50k samples per second) and pick sensor 2 (or channel 1)
+        # Convert x to seconds (50k samples per second) and pick channel 1 (index 1)
         x_array = raw_x / 50000.0
         y_array = raw_y[:, 1]
 
-        # Update min/max bounds safely ignoring NaNs
+        y_array = np.nan_to_num(y_array, nan=0.0)
+
+        # Esikäsittely ja piikkien haku
+        y_array = SignalProcessor.remove_baseline(y_array, window_size=50000)
+        y_array = SignalProcessor.smooth_signal(y_array, window_length=51, polyorder=3)
+        y_array = np.maximum(y_array, 0.0)
+        
+        peaks, _ = SignalProcessor.detect_peaks(y_array, height=100.0, prominence=50.0)
+        peak_count = len(peaks)
+
+        # Update min/max bounds (päivitetään tarvittaessa, jos löytyy vielä isompi)
         valid_y = y_array[~np.isnan(y_array)]
         if valid_y.size > 0:
-            self.y_min = min(self.y_min, np.min(valid_y))
+            self.y_min = 0.0
             self.y_max = max(self.y_max, np.max(valid_y))
 
         # Downsample for visualization (take every 100th point to keep UI responsive)
@@ -103,6 +129,8 @@ class SignalAnalyzer:
         if update_chart:
             update_chart.emit(vis_x, vis_y)
 
+        return peak_count
+
     def current_window(
         self,
         signal_path: Path,
@@ -113,7 +141,8 @@ class SignalAnalyzer:
         signal = self._get_memmap_signal()
         if signal is not None:
             self.max_x = signal.shape[0]
-        self.load_window(
+            
+        return self.load_window(
             self.x,
             self.x + self.window_size,
             signal_path,
@@ -130,7 +159,7 @@ class SignalAnalyzer:
         progress_callback: Signal | None = None,
     ):
         self.x = self.x - self.window_size if self.x > self.window_size else 0
-        self.load_window(
+        return self.load_window(
             self.x,
             self.x + self.window_size,
             signal_path,
@@ -153,7 +182,7 @@ class SignalAnalyzer:
         if self.max_x > self.x + self.window_size:
             self.x += self.window_size
 
-        self.load_window(
+        return self.load_window(
             self.x,
             self.x + self.window_size,
             signal_path,
@@ -167,3 +196,49 @@ class SignalAnalyzer:
 
     def has_next_window(self):
         return self.x + self.window_size < self.max_x
+
+    def run_full_analysis(self, signal_path: Path, progress_callback=None) -> dict:
+        """
+        Käy koko tiedoston läpi ikkuna kerrallaan, laskee piikit yhteen 
+        ja palauttaa valmiin yhteenvetopaketin frontille.
+        """
+        self.signal_path = signal_path
+        signal = self._get_memmap_signal()
+        if signal is None:
+            return {"total_peaks": 0, "status": "Error: File not loaded"}
+
+        total_rows = signal.shape[0]
+        total_peaks = 0
+        window_step = self.window_size
+        
+        current_start = 0
+        window_count = 0
+        total_windows = max(1, total_rows // window_step)
+
+        while current_start < total_rows:
+            current_end = min(current_start + window_step, total_rows)
+            
+            # Luetaan ja esikäsitellään ikkuna samalla logiikalla kuin ennenkin
+            raw_x, raw_y = self._read_signal_at(current_start, current_end)
+            y_array = np.nan_to_num(raw_y[:, 1], nan=0.0)
+            
+            y_array = SignalProcessor.remove_baseline(y_array, window_size=50000)
+            y_array = SignalProcessor.smooth_signal(y_array, window_length=51, polyorder=3)
+            y_array = np.maximum(y_array, 0.0)
+            
+            peaks, _ = SignalProcessor.detect_peaks(y_array, height=100.0, prominence=50.0)
+            total_peaks += len(peaks)
+            
+            current_start += window_step
+            window_count += 1
+            
+            # Jos frontti haluaa progress-palkkia, sitä voi päivittää tässä:
+            if progress_callback:
+                progress_percent = int((window_count / total_windows) * 100)
+                progress_callback.emit(progress_percent)
+
+        return {
+            "total_peaks": total_peaks,
+            "status": "Analysis completed",
+            "total_windows": window_count
+        }

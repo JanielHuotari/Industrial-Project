@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QProgressD
 from signal_app.signal_app_widget import SignalAppWidget
 from signal_app.signal_converter import SignalConverter
 from signal_app.worker import Worker
+from signal_app.signal_processor import SignalProcessor
 
 logging.basicConfig(level=logging.DEBUG)
 logger = logging.getLogger(__name__)
@@ -182,6 +183,29 @@ class SignalAppMainWindow(QMainWindow):
             self.signal_app_widget.file_label.setText(f"Converted & Ready:\n{self.signal_path.name}")
             self.signal_app_widget.status_value_label.setText("Ready (Open via menu)")
 
+    # Käynnistää koko signaalitiedoston eräajon taustasäikeessä
+    def handle_start_analysis(self):
+        if not self.signal_path:
+            logger.debug("Start analysis: No signal path loaded.")
+            return
+
+        logger.debug("--> Aloitetaan koko tiedoston analyysi taustalla...")
+        threadpool = QThreadPool.globalInstance()
+
+        analyzer = getattr(self.signal_app_widget, "signal_analyzer", None)
+        if not analyzer:
+            return
+
+        worker = Worker(
+            analyzer.run_full_analysis, 
+            signal_path=self.signal_path
+        )
+        worker.signals.result.connect(self.on_analysis_finished)
+        threadpool.start(worker)
+
+    def on_analysis_finished(self, results: dict):
+        print(f"Analyysi valmis! Piikkejä yhteensä: {results['total_peaks']}")
+        logger.debug(f"Analyysi valmis! Tulokset: {results}")
 
 def run():
     app = QApplication([])

@@ -22,6 +22,7 @@ from signal_app.signal_analyzer import SignalAnalyzer
 from signal_app.signal_window_chart_widget import SignalWindowChartWidget
 from signal_app.signal_converter import SignalConverter
 from signal_app.worker import Worker
+from signal_app.signal_processor import SignalProcessor
 
 
 class SignalAppWidget(QWidget):
@@ -488,21 +489,37 @@ class SignalAppWidget(QWidget):
             return
 
         self.status_value_label.setText(
-            "Analyzing..."
+            "Analyzing... 0%"
         )
 
+        # Ajetaan uusi run_full_analysis taustasäikeessä Workerin kautta
         worker = Worker(
-            self.signal_analyzer.start,
+            self.signal_analyzer.run_full_analysis,
             signal_path=self.signal_path,
-            set_chart_axis_y=self.chart_set_axis_y,
-            update_chart=self.chart_update_data,
         )
 
-        worker.signals.finished.connect(
-            self.analysis_finished
-        )
+        worker.signals.progress.connect(self.update_analysis_progress)
+
+        # Kun eräajo valmistuu, otetaan tulokset vastaan täällä
+        worker.signals.result.connect(self.on_full_analysis_finished)
+        worker.signals.finished.connect(self.analysis_finished)
 
         self.threadpool.start(worker)
+
+    @Slot(int)
+    def update_analysis_progress(self, progress: int):
+        self.status_value_label.setText(f"Analyzing... {progress}%")    
+
+    @Slot(dict)
+    def on_full_analysis_finished(self, results: dict):
+        total_peaks = results.get("total_peaks", 0)
+        status = results.get("status", "Done")
+        
+        # Päivitetään UI-elementit
+        self.peaks_value_label.setText(str(total_peaks))
+        self.status_value_label.setText("Completed")
+        
+        print(f"Koko tiedoston analyysi valmis! Löydetyt piikit yhteensä: {total_peaks}")
 
     @Slot()
     def stop_signal_analyser(self):
@@ -521,11 +538,10 @@ class SignalAppWidget(QWidget):
             set_chart_axis_y=self.chart_set_axis_y,
             update_chart=self.chart_update_data,
         )
-
+        worker.signals.result.connect(self.set_peak_count)  # <--- Varmista että tämä on täällä
         worker.signals.finished.connect(
             self._updated_window_signal_analyzer
         )
-
         self.threadpool.start(worker)
 
     @Slot()
@@ -538,11 +554,11 @@ class SignalAppWidget(QWidget):
             set_chart_axis_y=self.chart_set_axis_y,
             update_chart=self.chart_update_data,
         )
+        worker.signals.result.connect(self.set_peak_count)  # <--- LISÄÄ TÄMÄ TÄNNE (puuttui aiemmin!)
 
         worker.signals.finished.connect(
             self._updated_window_signal_analyzer
         )
-
         self.threadpool.start(worker)
 
     @Slot()
@@ -555,11 +571,10 @@ class SignalAppWidget(QWidget):
             set_chart_axis_y=self.chart_set_axis_y,
             update_chart=self.chart_update_data,
         )
-
+        worker.signals.result.connect(self.set_peak_count)  # <--- Varmista että tämä on täällä
         worker.signals.finished.connect(
             self._updated_window_signal_analyzer
         )
-
         self.threadpool.start(worker)
 
     @Slot()
