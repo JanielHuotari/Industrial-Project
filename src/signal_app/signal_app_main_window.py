@@ -1,194 +1,614 @@
-# SPDX-FileCopyrightText: 2023 Joni Hyttinen <joni.hyttinen@uef.fi>
-# SPDX-License-Identifier: MIT
-
 import logging
 import sys
+
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThreadPool, QTimer
-from PySide6.QtGui import QCloseEvent
-from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QProgressDialog
+from PySide6.QtCore import (
+    QThreadPool,
+    QTimer,
+)
 
+from PySide6.QtGui import (
+    QCloseEvent,
+)
+
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QMainWindow,
+    QMessageBox,
+)
+
+from signal_app.conversion_progress import ConversionProgress
 from signal_app.signal_app_widget import SignalAppWidget
 from signal_app.signal_converter import SignalConverter
 from signal_app.worker import Worker
 
-logging.basicConfig(level=logging.DEBUG)
-logger = logging.getLogger(__name__)
+
+logging.basicConfig(
+    level=logging.DEBUG
+)
+
+logger = logging.getLogger(
+    __name__
+)
 
 
 class SignalAppMainWindow(QMainWindow):
     signal_path: Path | None = None
-    converted_signal_path: Path | None = None
-    last_dir: Path = Path.home()  # Keep track of the last opened directory
-    selected_open_filter = None
-    selected_save_filter = None
 
-    def __init__(self):
+    last_dir: Path = Path.home()
+
+    def __init__(
+        self
+    ):
         super().__init__()
 
-        # FILE MENU
-        self.file_menu = self.menuBar().addMenu("&File")
+        # ---------------------------------------------------------
+        # WINDOW
+        # ---------------------------------------------------------
 
-        file_open_action = self.file_menu.addAction("Open", self.file_open_action)
-        file_open_action.setShortcut("Ctrl+O")
-
-        file_convert_action = self.file_menu.addAction("Convert", self.file_convert_action)
-        file_convert_action.setShortcut("Ctrl+Alt+C")
-
-        file_quit_action = self.file_menu.addAction("Quit", self.close)
-        file_quit_action.setShortcut("Ctrl+Q")
-
-        # MAIN WIDGET
-        self.signal_app_widget = SignalAppWidget()
-
-        if hasattr(self.signal_app_widget, "open_file_requested"):
-            self.signal_app_widget.open_file_requested.connect(self.file_open_action)
-
-        self.setCentralWidget(self.signal_app_widget)
-        self.setWindowTitle("Signal Analyzer")
-
-        self.conversion_progress: QProgressDialog | None = None
-        self.auto_worker: Worker | None = None
-        self.manual_worker: Worker | None = None
-
-    def closeEvent(self, event: QCloseEvent) -> None:
-        self.signal_app_widget.stop_signal_analyser()
-        event.accept()
-        logger.debug("Closing application.")
-
-    # OPEN FILE
-    def file_open_action(self):
-        signal_path, self.selected_open_filter = QFileDialog.getOpenFileName(
-            self,
-            self.tr("Open Industrial Project signal file"),
-            str(self.last_dir),
-            self.tr("Signal files (*.csv *.npy)"),
-            self.selected_open_filter,
+        self.setWindowTitle(
+            "Signal Analyzer"
         )
-        if not signal_path:
-            logger.debug("File->Open: user cancelled file selection.")
+
+        # ---------------------------------------------------------
+        # THREAD POOL
+        # ---------------------------------------------------------
+
+        self.threadpool = (
+            QThreadPool.globalInstance()
+        )
+
+        # ---------------------------------------------------------
+        # CONVERSION STATE
+        # ---------------------------------------------------------
+
+        self.conversion_progress: (
+            ConversionProgress | None
+        ) = None
+
+        self.active_converter: (
+            SignalConverter | None
+        ) = None
+
+        self.conversion_target: (
+            Path | None
+        ) = None
+
+        self.load_after_conversion = False
+
+        # ---------------------------------------------------------
+        # MAIN WIDGET
+        # ---------------------------------------------------------
+
+        self.signal_app_widget = (
+            SignalAppWidget()
+        )
+
+        self.setCentralWidget(
+            self.signal_app_widget
+        )
+
+        # Sidebar Open button
+        self.signal_app_widget.open_file_requested.connect(
+            self.file_open_action
+        )
+
+        # ---------------------------------------------------------
+        # FILE MENU
+        # ---------------------------------------------------------
+
+        self.file_menu = (
+            self.menuBar()
+            .addMenu("&File")
+        )
+
+        # OPEN
+        file_open_action = (
+            self.file_menu.addAction(
+                "Open",
+                self.file_open_action,
+            )
+        )
+
+        file_open_action.setShortcut(
+            "Ctrl+O"
+        )
+
+        # CONVERT
+        file_convert_action = (
+            self.file_menu.addAction(
+                "Convert",
+                self.file_convert_action,
+            )
+        )
+
+        file_convert_action.setShortcut(
+            "Ctrl+Alt+C"
+        )
+
+        self.file_menu.addSeparator()
+
+        # QUIT
+        file_quit_action = (
+            self.file_menu.addAction(
+                "Quit",
+                self.close,
+            )
+        )
+
+        file_quit_action.setShortcut(
+            "Ctrl+Q"
+        )
+
+    # =============================================================
+    # OPEN FILE
+    # =============================================================
+
+    def file_open_action(
+        self
+    ):
+        file_name, _ = (
+            QFileDialog.getOpenFileName(
+                self,
+                "Open signal file",
+                str(
+                    self.last_dir
+                ),
+                (
+                    "Signal files (*.csv *.npy);;"
+                    "CSV files (*.csv);;"
+                    "Binary files (*.npy)"
+                ),
+            )
+        )
+
+        if not file_name:
+            logger.debug(
+                "File->Open: user cancelled file selection."
+            )
             return
 
-        signal_path = Path(signal_path)
-        self.last_dir = signal_path.parent
-
-        # Jos käyttäjä valitsi CSV-tiedoston
-        if signal_path.suffix.lower() == ".csv":
-            npy_path = signal_path.with_suffix(".npy")
-            if npy_path.is_file():
-                # .npy löytyy valmiina -> Avataan se suoraan kuvaajaan!
-                logger.debug("Found existing binary cache. Opening directly: '%s'", npy_path)
-                self.signal_path = npy_path
-                self.signal_app_widget.set_signal_path(npy_path)
-            else:
-                # .npy ei löydy -> Tehdään taustamuunnos
-                logger.debug("Binary cache not found. Converting CSV to .npy...")
-                self.signal_path = signal_path
-                self._run_auto_conversion(signal_path, npy_path)
-        else:
-            # Käyttäjä valitsi suoraan .npy-tiedoston -> Avataan heti turvallisesti
-            self.signal_path = signal_path
-            self.signal_app_widget.set_signal_path(signal_path)
-            logger.debug("Opened binary file '%s'", signal_path)
-
-    def _run_auto_conversion(self, source_path: Path, target_path: Path):
-        self.conversion_progress = QProgressDialog(
-            "Converting CSV to fast binary format...", 
-            "Cancel", 0, 100, self
+        signal_path = Path(
+            file_name
         )
-        self.conversion_progress.setWindowModality(Qt.WindowModal)
 
-        threadpool = QThreadPool.globalInstance()
-        converter = SignalConverter()
-        
-        # Tallennetaan worker attribuutiksi ettei roskienkeruu tuhoa sitä
-        self.auto_worker = Worker(
-            converter.start,
+        self.last_dir = (
+            signal_path.parent
+        )
+
+        # ---------------------------------------------------------
+        # NPY
+        # ---------------------------------------------------------
+
+        if (
+            signal_path.suffix.lower()
+            == ".npy"
+        ):
+            self.signal_path = (
+                signal_path
+            )
+
+            logger.debug(
+                "Opened binary file '%s'",
+                signal_path,
+            )
+
+            self.signal_app_widget.set_signal_path(
+                signal_path
+            )
+
+            return
+
+        # ---------------------------------------------------------
+        # CSV
+        # ---------------------------------------------------------
+
+        if (
+            signal_path.suffix.lower()
+            == ".csv"
+        ):
+            self.signal_path = (
+                signal_path
+            )
+
+            binary_path = (
+                signal_path.with_suffix(
+                    ".npy"
+                )
+            )
+
+            # Existing converted file
+            if binary_path.is_file():
+                logger.debug(
+                    "Found existing binary cache: '%s'",
+                    binary_path,
+                )
+
+                self.signal_path = (
+                    binary_path
+                )
+
+                self.signal_app_widget.set_signal_path(
+                    binary_path
+                )
+
+                return
+
+            # No binary version yet -> automatically convert
+            logger.debug(
+                "Binary cache not found. "
+                "Auto-converting CSV to .npy..."
+            )
+
+            self._start_conversion(
+                source_path=signal_path,
+                target_path=binary_path,
+                load_after=True,
+            )
+
+            return
+
+        QMessageBox.warning(
+            self,
+            "Unsupported file",
+            "Please select a CSV or NPY signal file.",
+        )
+
+    # =============================================================
+    # MANUAL CONVERT
+    # =============================================================
+
+    def file_convert_action(
+        self
+    ):
+        file_name, _ = (
+            QFileDialog.getOpenFileName(
+                self,
+                "Select CSV file",
+                str(
+                    self.last_dir
+                ),
+                "CSV files (*.csv)",
+            )
+        )
+
+        if not file_name:
+            logger.debug(
+                "File->Convert: user cancelled file selection."
+            )
+            return
+
+        source_path = Path(
+            file_name
+        )
+
+        self.last_dir = (
+            source_path.parent
+        )
+
+        default_target = (
+            source_path.with_suffix(
+                ".npy"
+            )
+        )
+
+        target_name, _ = (
+            QFileDialog.getSaveFileName(
+                self,
+                "Save binary signal",
+                str(
+                    default_target
+                ),
+                "Binary files (*.npy)",
+            )
+        )
+
+        if not target_name:
+            logger.debug(
+                "File->Convert: user cancelled output selection."
+            )
+            return
+
+        target_path = Path(
+            target_name
+        )
+
+        if (
+            target_path.suffix.lower()
+            != ".npy"
+        ):
+            target_path = (
+                target_path.with_suffix(
+                    ".npy"
+                )
+            )
+
+        # ---------------------------------------------------------
+        # EXISTING TARGET
+        # ---------------------------------------------------------
+
+        if target_path.exists():
+            answer = QMessageBox.question(
+                self,
+                "Replace existing file?",
+                (
+                    f"{target_path.name} already exists.\n\n"
+                    "Do you want to replace it?"
+                ),
+                QMessageBox.Yes
+                | QMessageBox.No,
+                QMessageBox.No,
+            )
+
+            if (
+                answer
+                != QMessageBox.Yes
+            ):
+                return
+
+            try:
+                target_path.unlink()
+
+            except OSError as error:
+                QMessageBox.critical(
+                    self,
+                    "Unable to replace file",
+                    str(error),
+                )
+                return
+
+        self._start_conversion(
+            source_path=source_path,
+            target_path=target_path,
+            load_after=True,
+        )
+
+    # =============================================================
+    # START CONVERSION
+    # =============================================================
+
+    def _start_conversion(
+        self,
+        source_path: Path,
+        target_path: Path,
+        load_after: bool,
+    ):
+        # Do not start two conversions at the same time
+        if (
+            self.active_converter
+            is not None
+        ):
+            QMessageBox.information(
+                self,
+                "Conversion already running",
+                (
+                    "A signal conversion is already running."
+                ),
+            )
+            return
+
+        self.conversion_target = (
+            target_path
+        )
+
+        self.load_after_conversion = (
+            load_after
+        )
+
+        # ---------------------------------------------------------
+        # CONVERTER
+        # ---------------------------------------------------------
+
+        self.active_converter = (
+            SignalConverter()
+        )
+
+        # ---------------------------------------------------------
+        # CUSTOM PROGRESS WINDOW
+        # ---------------------------------------------------------
+
+        self.conversion_progress = (
+            ConversionProgress(
+                self
+            )
+        )
+
+        self.conversion_progress.set_progress(
+            0
+        )
+
+        self.conversion_progress.cancelled.connect(
+            self.active_converter.cancel
+        )
+
+        # ---------------------------------------------------------
+        # WORKER
+        # ---------------------------------------------------------
+
+        worker = Worker(
+            self.active_converter.start,
             source_signal_path=source_path,
             target_signal_path=target_path,
         )
-        self.auto_worker.signals.progress.connect(self.conversion_progress.setValue)
-        self.auto_worker.signals.result.connect(
-            lambda success: self._auto_conversion_finished(success, target_path),
-            type=Qt.QueuedConnection
+
+        worker.signals.progress.connect(
+            self.conversion_progress.set_progress
         )
-        self.conversion_progress.canceled.connect(converter.cancel)
-        self.conversion_progress.setValue(0)
-        threadpool.start(self.auto_worker)
 
-    def _auto_conversion_finished(self, finished_successfully: bool, target_path: Path):
-        if self.conversion_progress:
-            self.conversion_progress.close()
-            self.conversion_progress = None
+        worker.signals.result.connect(
+            self._conversion_result
+        )
 
-        if finished_successfully:
-            logger.debug("Auto-conversion finished successfully. Ready for manual open.")
-            self.signal_path = target_path
-            # EI avata automaattisesti, vaan näytetään valmiustila
-            self.signal_app_widget.file_label.setText(f"Converted & Ready:\n{target_path.name}")
-            self.signal_app_widget.status_value_label.setText("Ready (Open via menu)")
-        else:
-            logger.debug("Auto-conversion was cancelled or failed.")
+        worker.signals.error.connect(
+            self._conversion_error
+        )
 
-    # CONVERT FILE (Manuaalinen muunnosvalikko)
-    def file_convert_action(self):
-        if not self.signal_path or self.signal_path.suffix.lower() != ".csv":
-            logger.debug("File->Convert: loaded file is not a CSV-file.")
+        worker.signals.finished.connect(
+            self._conversion_finished
+        )
+
+        self.conversion_progress.show()
+
+        self.threadpool.start(
+            worker
+        )
+
+        logger.debug(
+            "Conversion started: '%s' -> '%s'",
+            source_path,
+            target_path,
+        )
+
+    # =============================================================
+    # CONVERSION RESULT
+    # =============================================================
+
+    def _conversion_result(
+        self,
+        success,
+    ):
+        if not success:
+            logger.debug(
+                "Signal conversion cancelled or failed."
+            )
             return
 
-        converted_signal_path, self.selected_save_filter = QFileDialog.getSaveFileName(
+        if (
+            self.conversion_target
+            is None
+        ):
+            return
+
+        if (
+            not self.conversion_target.is_file()
+        ):
+            logger.error(
+                "Conversion finished but output file does not exist: '%s'",
+                self.conversion_target,
+            )
+            return
+
+        logger.debug(
+            "Conversion finished successfully: '%s'",
+            self.conversion_target,
+        )
+
+        if self.load_after_conversion:
+            target_path = (
+                self.conversion_target
+            )
+
+            self.signal_path = (
+                target_path
+            )
+
+            # Let the conversion dialog close first,
+            # then load the new binary signal.
+            QTimer.singleShot(
+                100,
+                lambda: (
+                    self.signal_app_widget
+                    .set_signal_path(
+                        target_path
+                    )
+                ),
+            )
+
+    # =============================================================
+    # CONVERSION ERROR
+    # =============================================================
+
+    def _conversion_error(
+        self,
+        error_data,
+    ):
+        logger.error(
+            "Signal conversion failed: %s",
+            error_data,
+        )
+
+        QMessageBox.critical(
             self,
-            self.tr("Save Industrial Project signal file"),
-            str(self.signal_path.with_suffix(".npy")),
-            self.tr("Signal files (*.npy)"),
-            self.selected_save_filter,
+            "Conversion failed",
+            (
+                "The signal could not be converted.\n\n"
+                "Check the terminal for more information."
+            ),
         )
-        if not converted_signal_path:
-            return
 
-        self.converted_signal_path = Path(converted_signal_path)
+    # =============================================================
+    # CONVERSION FINISHED
+    # =============================================================
 
-        progress = QProgressDialog("Converting to binary format...", "Cancel", 0, 100, self)
-        progress.setWindowModality(Qt.WindowModal)
-
-        threadpool = QThreadPool.globalInstance()
-        converter = SignalConverter()
-        
-        self.manual_worker = Worker(
-            converter.start,
-            source_signal_path=self.signal_path,
-            target_signal_path=self.converted_signal_path,
-        )
-        self.manual_worker.signals.progress.connect(progress.setValue)
-        self.manual_worker.signals.result.connect(
-            self._converter_finished,
-            type=Qt.QueuedConnection
-        )
-        progress.canceled.connect(converter.cancel)
-        progress.setValue(0)
-        threadpool.start(self.manual_worker)
-
-        self.conversion_progress = progress
-
-    def _converter_finished(self, finished_successfully: bool):
-        if self.conversion_progress:
+    def _conversion_finished(
+        self
+    ):
+        if (
+            self.conversion_progress
+            is not None
+        ):
             self.conversion_progress.close()
+
+            self.conversion_progress.deleteLater()
+
             self.conversion_progress = None
 
-        if finished_successfully:
-            logger.debug("File->Convert: conversion finished successfully.")
-            self.signal_path = self.converted_signal_path
-            self.signal_app_widget.file_label.setText(f"Converted & Ready:\n{self.signal_path.name}")
-            self.signal_app_widget.status_value_label.setText("Ready (Open via menu)")
+        self.active_converter = None
 
+        self.conversion_target = None
+
+        self.load_after_conversion = False
+
+    # =============================================================
+    # CLOSE APPLICATION
+    # =============================================================
+
+    def closeEvent(
+        self,
+        event: QCloseEvent,
+    ) -> None:
+        # Cancel conversion if one is running
+        if (
+            self.active_converter
+            is not None
+        ):
+            self.active_converter.cancel()
+
+        # Stop signal processing
+        self.signal_app_widget.stop_signal_analyser()
+
+        logger.debug(
+            "Closing application."
+        )
+
+        event.accept()
+
+
+# =================================================================
+# APPLICATION ENTRY POINT
+# =================================================================
 
 def run():
-    app = QApplication([])
-    main_window = SignalAppMainWindow()
-    main_window.resize(1024, 768)
+    app = QApplication(
+        []
+    )
+
+    main_window = (
+        SignalAppMainWindow()
+    )
+
+    main_window.resize(
+        1200,
+        800,
+    )
+
     main_window.show()
-    sys.exit(app.exec())
+
+    sys.exit(
+        app.exec()
+    )
 
 
 if __name__ == "__main__":

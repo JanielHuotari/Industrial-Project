@@ -1,169 +1,341 @@
-# SPDX-FileCopyrightText: 2023 Joni Hyttinen <joni.hyttinen@uef.fi>
-# SPDX-License-Identifier: MIT
 import logging
-import time
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import Signal
 
 logger = logging.getLogger(__name__)
 
 
 class SignalAnalyzer:
-    """
-    A signal analyzer that reads large signal files using NumPy memory mapping (.npy)
-    for instant access and windowed viewing without loading the whole file into RAM.
-    """
+    SAMPLE_RATE = 50000
 
     def __init__(self):
-        self.signal_path = None
+        self.signal_path: Path | None = None
+
         self.running = False
-        self.window_size = 100 * 50000  # 100 seconds of signal (50k samples/sec)
+
+        # Backend window size used for current_window().
+        # UI navigation is handled separately.
+        self.window_size = 60 * self.SAMPLE_RATE
+
         self.x = 0
         self.max_x = 0
+
         self.y_min = np.inf
         self.y_max = -np.inf
 
+        # Maximum number of points sent to the chart.
+        self.max_chart_points = 300_000
+
+    # -------------------------------------------------------------
+    # MEMMAP
+    # -------------------------------------------------------------
+
     def _get_memmap_signal(self):
-        """Helper to open the .npy file as a memory-mapped array with shape (N, 2)."""
-        if self.signal_path is None or not self.signal_path.is_file():
-            return None
-        
-        try:
-            # Open once to get flat length, then reopen with correct (N, 2) shape
-            flat_signal = np.memmap(self.signal_path, dtype=np.int16, mode="r", order="C")
-            num_rows = flat_signal.shape[0] // 2
-            signal = np.memmap(
-                self.signal_path,
-                dtype=np.int16,
-                mode="r",
-                shape=(num_rows, 2),
-                order="C",
-            )
-            return signal
-        except Exception as e:
-            logger.error(f"Failed to create memory map: {e}")
+        if (
+            self.signal_path is None
+            or not self.signal_path.is_file()
+        ):
             return None
 
-    def _read_signal_at(self, start_x, end_x) -> tuple[np.ndarray, np.ndarray]:
-        logger.debug("Read signal from %s to %s", start_x, end_x)
-        x_array = np.linspace(start_x, end_x - 1, end_x - start_x)
-        
+        flat_signal = np.memmap(
+            self.signal_path,
+            dtype=np.int16,
+            mode="r",
+            order="C",
+        )
+
+        num_rows = (
+            flat_signal.shape[0] // 2
+        )
+
+        if num_rows <= 0:
+            return None
+
+        signal = np.memmap(
+            self.signal_path,
+            dtype=np.int16,
+            mode="r",
+            shape=(num_rows, 2),
+            order="C",
+        )
+
+        self.max_x = num_rows
+
+        return signal
+
+    # -------------------------------------------------------------
+    # DURATION
+    # -------------------------------------------------------------
+
+    def get_duration_seconds(
+        self,
+        signal_path: Path | None = None,
+    ) -> float:
+        if signal_path is not None:
+            self.signal_path = signal_path
+
         signal = self._get_memmap_signal()
+
         if signal is None:
-            return x_array, np.ones((end_x - start_x, 2)) * np.nan
+            return 0.0
 
-        self.max_x = signal.shape[0]
+        return (
+            signal.shape[0]
+            / self.SAMPLE_RATE
+        )
 
-        if end_x <= self.max_x:
-            return x_array, signal[start_x:end_x, :].astype(np.float64)
-        elif start_x < self.max_x:
-            y_array = np.ones((end_x - start_x, 2)) * np.nan
-            y_array[: self.max_x - start_x] = signal[start_x:, :]
-            return x_array, y_array
-        else:
-            return x_array, np.ones((end_x - start_x, 2)) * np.nan
+    # -------------------------------------------------------------
+    # STOP
+    # -------------------------------------------------------------
 
     def stop(self):
         self.running = False
 
+    # -------------------------------------------------------------
+    # LOAD WINDOW
+    # -------------------------------------------------------------
+
     def load_window(
         self,
+        signal_path: Path,
         start_x: int,
         end_x: int,
-        signal_path: Path,
-        set_chart_axis_y: Signal | None = None,
-        update_chart: Signal | None = None,
-        progress_callback: Signal | None = None,
+        set_chart_axis_y=None,
+        update_chart=None,
+        progress_callback=None,
+        update_position: bool = True,
     ):
-        """Loads a specific window of the signal and pushes it to the chart."""
+        """
+        Load a requested part of the memmap signal.
+
+        update_position=False is used by frontend navigation
+        such as panning, slider and keyboard shortcuts.
+        """
+
         self.signal_path = signal_path
-        
-        # Get data slice
-        raw_x, raw_y = self._read_signal_at(start_x, end_x)
-        
-        # Convert x to seconds (50k samples per second) and pick sensor 2 (or channel 1)
-        x_array = raw_x / 50000.0
-        y_array = raw_y[:, 1]
 
-        # Update min/max bounds safely ignoring NaNs
-        valid_y = y_array[~np.isnan(y_array)]
-        if valid_y.size > 0:
-            self.y_min = min(self.y_min, np.min(valid_y))
-            self.y_max = max(self.y_max, np.max(valid_y))
+        signal = self._get_memmap_signal()
 
-        # Downsample for visualization (take every 100th point to keep UI responsive)
-        vis_x = x_array[::100].copy()
-        vis_y = y_array[::100].copy()
+        if signal is None:
+            logger.error(
+                "Unable to open signal file: %s",
+                signal_path,
+            )
+            return
 
-        if set_chart_axis_y and self.y_min != np.inf and self.y_max != -np.inf:
-            set_chart_axis_y.emit(self.y_min, self.y_max)
+        total_samples = signal.shape[0]
 
-        if update_chart:
-            update_chart.emit(vis_x, vis_y)
+        start_x = max(
+            0,
+            int(start_x),
+        )
+
+        end_x = min(
+            total_samples,
+            int(end_x),
+        )
+
+        if end_x <= start_x:
+            return
+
+        if update_position:
+            self.x = start_x
+
+        self.max_x = total_samples
+
+        sample_count = (
+            end_x
+            - start_x
+        )
+
+        step = max(
+            1,
+            sample_count
+            // self.max_chart_points,
+        )
+
+        sample_indices = np.arange(
+            start_x,
+            end_x,
+            step,
+            dtype=np.int64,
+        )
+
+        y_array = (
+            signal[
+                start_x:end_x:step,
+                1,
+            ]
+            .astype(
+                np.float64,
+                copy=True,
+            )
+        )
+
+        x_array = (
+            sample_indices.astype(
+                np.float64
+            )
+            / self.SAMPLE_RATE
+        )
+
+        if y_array.size == 0:
+            return
+
+        valid = np.isfinite(
+            y_array
+        )
+
+        if np.any(valid):
+            current_min = float(
+                np.min(
+                    y_array[valid]
+                )
+            )
+
+            current_max = float(
+                np.max(
+                    y_array[valid]
+                )
+            )
+
+            self.y_min = current_min
+            self.y_max = current_max
+
+            if set_chart_axis_y is not None:
+                set_chart_axis_y.emit(
+                    current_min,
+                    current_max,
+                )
+
+        if update_chart is not None:
+            update_chart.emit(
+                x_array,
+                y_array,
+            )
+
+        if progress_callback is not None:
+            progress_callback.emit(
+                100
+            )
+
+        logger.debug(
+            "Read signal from %s to %s, displayed %s points",
+            start_x,
+            end_x,
+            len(x_array),
+        )
+
+    # -------------------------------------------------------------
+    # CURRENT WINDOW
+    # -------------------------------------------------------------
 
     def current_window(
         self,
         signal_path: Path,
-        set_chart_axis_y: Signal | None = None,
-        update_chart: Signal | None = None,
-        progress_callback: Signal | None = None,
+        set_chart_axis_y=None,
+        update_chart=None,
+        progress_callback=None,
     ):
+        self.signal_path = signal_path
+
         signal = self._get_memmap_signal()
-        if signal is not None:
-            self.max_x = signal.shape[0]
-        self.load_window(
-            self.x,
-            self.x + self.window_size,
-            signal_path,
-            set_chart_axis_y,
-            update_chart,
-            progress_callback,
+
+        if signal is None:
+            return
+
+        end_x = min(
+            self.x
+            + self.window_size,
+            self.max_x,
         )
+
+        self.load_window(
+            signal_path=signal_path,
+            start_x=self.x,
+            end_x=end_x,
+            set_chart_axis_y=set_chart_axis_y,
+            update_chart=update_chart,
+            progress_callback=progress_callback,
+            update_position=True,
+        )
+
+    # -------------------------------------------------------------
+    # PREVIOUS BACKEND WINDOW
+    # -------------------------------------------------------------
 
     def previous_window(
         self,
         signal_path: Path,
-        set_chart_axis_y: Signal | None = None,
-        update_chart: Signal | None = None,
-        progress_callback: Signal | None = None,
+        set_chart_axis_y=None,
+        update_chart=None,
+        progress_callback=None,
     ):
-        self.x = self.x - self.window_size if self.x > self.window_size else 0
-        self.load_window(
-            self.x,
-            self.x + self.window_size,
-            signal_path,
-            set_chart_axis_y,
-            update_chart,
-            progress_callback,
+        self.x = max(
+            0,
+            self.x
+            - self.window_size,
         )
+
+        self.current_window(
+            signal_path=signal_path,
+            set_chart_axis_y=set_chart_axis_y,
+            update_chart=update_chart,
+            progress_callback=progress_callback,
+        )
+
+    # -------------------------------------------------------------
+    # NEXT BACKEND WINDOW
+    # -------------------------------------------------------------
 
     def next_window(
         self,
         signal_path: Path,
-        set_chart_axis_y: Signal | None = None,
-        update_chart: Signal | None = None,
-        progress_callback: Signal | None = None,
+        set_chart_axis_y=None,
+        update_chart=None,
+        progress_callback=None,
     ):
+        self.signal_path = signal_path
+
         signal = self._get_memmap_signal()
-        if signal is not None:
-            self.max_x = signal.shape[0]
 
-        if self.max_x > self.x + self.window_size:
-            self.x += self.window_size
+        if signal is None:
+            return
 
-        self.load_window(
-            self.x,
-            self.x + self.window_size,
-            signal_path,
-            set_chart_axis_y,
-            update_chart,
-            progress_callback,
+        last_start = max(
+            0,
+            self.max_x
+            - self.window_size,
         )
 
-    def has_previous_window(self):
+        self.x = min(
+            self.x
+            + self.window_size,
+            last_start,
+        )
+
+        self.current_window(
+            signal_path=signal_path,
+            set_chart_axis_y=set_chart_axis_y,
+            update_chart=update_chart,
+            progress_callback=progress_callback,
+        )
+
+    # -------------------------------------------------------------
+    # BACKEND NAVIGATION STATE
+    # -------------------------------------------------------------
+
+    def has_previous_window(
+        self,
+    ) -> bool:
         return self.x > 0
 
-    def has_next_window(self):
-        return self.x + self.window_size < self.max_x
+    def has_next_window(
+        self,
+    ) -> bool:
+        return (
+            self.x
+            + self.window_size
+            < self.max_x
+        )
