@@ -44,9 +44,16 @@ class SignalAppWidget(QWidget):
         np.ndarray,
     )
 
+    chart_update_peaks = Signal(
+        np.ndarray,
+        np.ndarray,
+    )
+
     open_file_requested = Signal()
 
-    def __init__(self):
+    def __init__(
+        self
+    ):
         super().__init__()
 
         # ---------------------------------------------------------
@@ -60,10 +67,20 @@ class SignalAppWidget(QWidget):
         self.highlight_color = "#0A6F79"
 
         # ---------------------------------------------------------
+        # STATE
+        # ---------------------------------------------------------
+
+        self.analysis_running = False
+
+        self.analysis_result_status = None
+
+        # ---------------------------------------------------------
         # MAIN LAYOUT
         # ---------------------------------------------------------
 
-        self.main_layout = QHBoxLayout(self)
+        self.main_layout = QHBoxLayout(
+            self
+        )
 
         self.main_layout.setContentsMargins(
             8,
@@ -151,7 +168,7 @@ class SignalAppWidget(QWidget):
         )
 
         self.start_button = QPushButton(
-            "Start analysis"
+            "Find all peaks"
         )
 
         self.stop_button = QPushButton(
@@ -339,7 +356,7 @@ class SignalAppWidget(QWidget):
         )
 
         # ---------------------------------------------------------
-        # CONTENT AREA
+        # CONTENT
         # ---------------------------------------------------------
 
         self.content_widget = QWidget()
@@ -550,7 +567,9 @@ class SignalAppWidget(QWidget):
         # SLIDER LABELS
         # ---------------------------------------------------------
 
-        self.slider_labels_layout = QHBoxLayout()
+        self.slider_labels_layout = (
+            QHBoxLayout()
+        )
 
         self.slider_start_label = QLabel(
             "00:00"
@@ -575,7 +594,7 @@ class SignalAppWidget(QWidget):
         )
 
         # ---------------------------------------------------------
-        # FLOATING LOADING OVERLAY
+        # LOADING OVERLAY
         # ---------------------------------------------------------
 
         self.loading_jobs = 0
@@ -630,7 +649,9 @@ class SignalAppWidget(QWidget):
             """
         )
 
-        self.loading_progress = QProgressBar()
+        self.loading_progress = (
+            QProgressBar()
+        )
 
         self.loading_progress.setRange(
             0,
@@ -674,10 +695,6 @@ class SignalAppWidget(QWidget):
 
         self.loading_frame.hide()
 
-        # ---------------------------------------------------------
-        # ADD CHART FRAME
-        # ---------------------------------------------------------
-
         self.content_layout.addWidget(
             self.chart_frame,
             stretch=1,
@@ -687,28 +704,36 @@ class SignalAppWidget(QWidget):
         # INFO BOXES
         # ---------------------------------------------------------
 
-        self.info_layout = QHBoxLayout()
+        self.info_layout = (
+            QHBoxLayout()
+        )
 
         self.info_layout.setSpacing(
             15
         )
 
-        self.peaks_box = self.create_info_box(
-            "Peaks found",
-            "0",
-            self.secondary_color,
+        self.peaks_box = (
+            self.create_info_box(
+                "Peaks found",
+                "0",
+                self.secondary_color,
+            )
         )
 
-        self.range_box = self.create_info_box(
-            "Current range",
-            "--:-- - --:--",
-            "#86BBC0",
+        self.range_box = (
+            self.create_info_box(
+                "Current range",
+                "--:-- - --:--",
+                "#86BBC0",
+            )
         )
 
-        self.status_box = self.create_info_box(
-            "Analysis status",
-            "Ready",
-            "#BEDBDE",
+        self.status_box = (
+            self.create_info_box(
+                "Analysis status",
+                "Ready",
+                "#BEDBDE",
+            )
         )
 
         self.info_layout.addWidget(
@@ -766,6 +791,11 @@ class SignalAppWidget(QWidget):
             type=Qt.BlockingQueuedConnection,
         )
 
+        self.chart_update_peaks.connect(
+            self.signal_window_chart.replace_peaks,
+            type=Qt.BlockingQueuedConnection,
+        )
+
         self.signal_window_chart.visible_range_changed.connect(
             self.update_visible_range
         )
@@ -803,6 +833,10 @@ class SignalAppWidget(QWidget):
         )
 
         self.next_window_button.setEnabled(
+            False
+        )
+
+        self.stop_button.setEnabled(
             False
         )
 
@@ -894,7 +928,6 @@ class SignalAppWidget(QWidget):
         value: str,
         color: str,
     ) -> QFrame:
-
         frame = QFrame()
 
         frame.setMinimumHeight(
@@ -959,14 +992,29 @@ class SignalAppWidget(QWidget):
             value_label
         )
 
-        if title == "Peaks found":
-            self.peaks_value_label = value_label
+        if (
+            title
+            == "Peaks found"
+        ):
+            self.peaks_value_label = (
+                value_label
+            )
 
-        elif title == "Current range":
-            self.range_value_label = value_label
+        elif (
+            title
+            == "Current range"
+        ):
+            self.range_value_label = (
+                value_label
+            )
 
-        elif title == "Analysis status":
-            self.status_value_label = value_label
+        elif (
+            title
+            == "Analysis status"
+        ):
+            self.status_value_label = (
+                value_label
+            )
 
         return frame
 
@@ -991,8 +1039,6 @@ class SignalAppWidget(QWidget):
             - margin
         )
 
-        y = 15
-
         x = max(
             margin,
             x,
@@ -1000,19 +1046,25 @@ class SignalAppWidget(QWidget):
 
         self.loading_frame.move(
             x,
-            y,
+            15,
         )
 
         self.loading_frame.raise_()
 
     def show_loading_indicator(
-        self
+        self,
+        message: str = "Loading data...",
     ):
         self.loading_jobs += 1
+
+        self.loading_label.setText(
+            message
+        )
 
         self.position_loading_indicator()
 
         self.loading_frame.show()
+
         self.loading_frame.raise_()
 
     def hide_loading_indicator(
@@ -1023,7 +1075,10 @@ class SignalAppWidget(QWidget):
             self.loading_jobs - 1,
         )
 
-        if self.loading_jobs == 0:
+        if (
+            self.loading_jobs
+            == 0
+        ):
             self.loading_frame.hide()
 
     # =============================================================
@@ -1034,7 +1089,9 @@ class SignalAppWidget(QWidget):
         self,
         signal_path: Path,
     ):
-        self.signal_path = signal_path
+        self.signal_path = (
+            signal_path
+        )
 
         self.signal_analyzer.signal_path = (
             signal_path
@@ -1042,18 +1099,27 @@ class SignalAppWidget(QWidget):
 
         self.signal_analyzer.x = 0
 
-        file_name = signal_path.stem
+        file_name = (
+            signal_path.stem
+        )
 
         max_length = 24
 
-        if len(file_name) > max_length:
+        if (
+            len(file_name)
+            > max_length
+        ):
             display_name = (
-                file_name[:max_length]
+                file_name[
+                    :max_length
+                ]
                 + "..."
             )
 
         else:
-            display_name = file_name
+            display_name = (
+                file_name
+            )
 
         self.file_label.setText(
             display_name
@@ -1085,6 +1151,15 @@ class SignalAppWidget(QWidget):
 
         self.timeline_slider.setValue(
             0
+        )
+
+        self.start_button.setEnabled(
+            signal_path.suffix.lower()
+            == ".npy"
+        )
+
+        self.stop_button.setEnabled(
+            False
         )
 
         if (
@@ -1214,7 +1289,8 @@ class SignalAppWidget(QWidget):
         label_x = int(
             slider_position.x()
             + handle_x
-            - self.slider_time_label.width() / 2
+            - self.slider_time_label.width()
+            / 2
         )
 
         label_y = (
@@ -1275,7 +1351,8 @@ class SignalAppWidget(QWidget):
         start_seconds = max(
             0.0,
             center_seconds
-            - visible_width / 2,
+            - visible_width
+            / 2,
         )
 
         end_seconds = (
@@ -1287,8 +1364,13 @@ class SignalAppWidget(QWidget):
             self.get_total_duration()
         )
 
-        if end_seconds > total_seconds:
-            end_seconds = total_seconds
+        if (
+            end_seconds
+            > total_seconds
+        ):
+            end_seconds = (
+                total_seconds
+            )
 
             start_seconds = max(
                 0.0,
@@ -1328,7 +1410,8 @@ class SignalAppWidget(QWidget):
         )
 
         if (
-            not self.timeline_slider.isSliderDown()
+            not self.timeline_slider
+            .isSliderDown()
         ):
             center_seconds = (
                 start_seconds
@@ -1354,7 +1437,6 @@ class SignalAppWidget(QWidget):
     def get_total_duration(
         self
     ) -> float:
-
         if self.signal_path is None:
             return 0.0
 
@@ -1377,7 +1459,8 @@ class SignalAppWidget(QWidget):
             return
 
         axis = (
-            self.signal_window_chart.axis_x
+            self.signal_window_chart
+            .axis_x
         )
 
         current_min = float(
@@ -1414,8 +1497,13 @@ class SignalAppWidget(QWidget):
             new_min = 0.0
             new_max = visible_width
 
-        if new_max > total_seconds:
-            new_max = total_seconds
+        if (
+            new_max
+            > total_seconds
+        ):
+            new_max = (
+                total_seconds
+            )
 
             new_min = max(
                 0.0,
@@ -1427,11 +1515,13 @@ class SignalAppWidget(QWidget):
             abs(
                 new_min
                 - current_min
-            ) < 0.0001
+            )
+            < 0.0001
             and abs(
                 new_max
                 - current_max
-            ) < 0.0001
+            )
+            < 0.0001
         ):
             return
 
@@ -1477,7 +1567,7 @@ class SignalAppWidget(QWidget):
         )
 
     # =============================================================
-    # BUFFER LOADING
+    # LOAD VISIBLE WINDOW
     # =============================================================
 
     @Slot(float, float)
@@ -1516,41 +1606,29 @@ class SignalAppWidget(QWidget):
             visible_end,
         )
 
-        margin = (
-            visible_width
-            * 2.0
-        )
-
-        buffer_start = max(
-            0.0,
-            visible_start
-            - margin,
-        )
-
-        buffer_end = min(
-            total_seconds,
-            visible_end
-            + margin,
-        )
-
         start_sample = int(
-            buffer_start
+            visible_start
             * self.signal_analyzer.SAMPLE_RATE
         )
 
         end_sample = int(
-            buffer_end
+            visible_end
             * self.signal_analyzer.SAMPLE_RATE
         )
 
-        if end_sample <= start_sample:
+        if (
+            end_sample
+            <= start_sample
+        ):
             return
 
         self.status_value_label.setText(
             "Loading..."
         )
 
-        self.show_loading_indicator()
+        self.show_loading_indicator(
+            "Loading data..."
+        )
 
         worker = Worker(
             self.signal_analyzer.load_window,
@@ -1559,7 +1637,12 @@ class SignalAppWidget(QWidget):
             end_x=end_sample,
             set_chart_axis_y=self.chart_set_axis_y,
             update_chart=self.chart_update_data,
+            update_peaks=self.chart_update_peaks,
             update_position=False,
+        )
+
+        worker.signals.result.connect(
+            self.set_peak_count
         )
 
         worker.signals.finished.connect(
@@ -1576,9 +1659,10 @@ class SignalAppWidget(QWidget):
     ):
         self.hide_loading_indicator()
 
-        self.status_value_label.setText(
-            "Ready"
-        )
+        if not self.analysis_running:
+            self.status_value_label.setText(
+                "Ready"
+            )
 
         self.update_navigation_buttons()
 
@@ -1594,12 +1678,17 @@ class SignalAppWidget(QWidget):
             return
 
         axis = (
-            self.signal_window_chart.axis_x
+            self.signal_window_chart
+            .axis_x
         )
 
         visible_width = (
-            float(axis.max())
-            - float(axis.min())
+            float(
+                axis.max()
+            )
+            - float(
+                axis.min()
+            )
         )
 
         if visible_width <= 0:
@@ -1621,12 +1710,17 @@ class SignalAppWidget(QWidget):
             return
 
         axis = (
-            self.signal_window_chart.axis_x
+            self.signal_window_chart
+            .axis_x
         )
 
         visible_width = (
-            float(axis.max())
-            - float(axis.min())
+            float(
+                axis.max()
+            )
+            - float(
+                axis.min()
+            )
         )
 
         if visible_width <= 0:
@@ -1644,7 +1738,6 @@ class SignalAppWidget(QWidget):
         self
     ):
         if self.signal_path is None:
-
             self.previous_window_button.setEnabled(
                 False
             )
@@ -1656,7 +1749,8 @@ class SignalAppWidget(QWidget):
             return
 
         axis = (
-            self.signal_window_chart.axis_x
+            self.signal_window_chart
+            .axis_x
         )
 
         current_min = float(
@@ -1672,16 +1766,18 @@ class SignalAppWidget(QWidget):
         )
 
         self.previous_window_button.setEnabled(
-            current_min > 0.001
+            current_min
+            > 0.001
         )
 
         self.next_window_button.setEnabled(
             current_max
-            < total_seconds - 0.001
+            < total_seconds
+            - 0.001
         )
 
     # =============================================================
-    # START
+    # START FULL ANALYSIS
     # =============================================================
 
     @Slot()
@@ -1689,24 +1785,56 @@ class SignalAppWidget(QWidget):
         self
     ):
         if self.signal_path is None:
-
             self.status_value_label.setText(
                 "No signal loaded"
             )
 
             return
 
-        self.status_value_label.setText(
-            "Loading..."
+        if self.analysis_running:
+            return
+
+        self.analysis_running = True
+
+        self.analysis_result_status = (
+            None
         )
 
-        self.show_loading_indicator()
+        self.peaks_value_label.setText(
+            "0"
+        )
+
+        self.status_value_label.setText(
+            "Analyzing... 0%"
+        )
+
+        self.start_button.setEnabled(
+            False
+        )
+
+        self.stop_button.setEnabled(
+            True
+        )
+
+        self.show_loading_indicator(
+            "Analyzing signal..."
+        )
 
         worker = Worker(
-            self.signal_analyzer.current_window,
+            self.signal_analyzer.run_full_analysis,
             signal_path=self.signal_path,
-            set_chart_axis_y=self.chart_set_axis_y,
-            update_chart=self.chart_update_data,
+        )
+
+        worker.signals.progress.connect(
+            self.update_analysis_progress
+        )
+
+        worker.signals.result.connect(
+            self.on_full_analysis_finished
+        )
+
+        worker.signals.error.connect(
+            self.analysis_error
         )
 
         worker.signals.finished.connect(
@@ -1715,6 +1843,116 @@ class SignalAppWidget(QWidget):
 
         self.threadpool.start(
             worker
+        )
+
+    # =============================================================
+    # ANALYSIS PROGRESS
+    # =============================================================
+
+    @Slot(int)
+    def update_analysis_progress(
+        self,
+        progress: int,
+    ):
+        if not self.analysis_running:
+            return
+
+        progress = max(
+            0,
+            min(
+                100,
+                int(
+                    progress
+                ),
+            ),
+        )
+
+        self.status_value_label.setText(
+            f"Analyzing... {progress}%"
+        )
+
+    # =============================================================
+    # ANALYSIS RESULT
+    # =============================================================
+
+    @Slot(object)
+    def on_full_analysis_finished(
+        self,
+        results,
+    ):
+        if not isinstance(
+            results,
+            dict,
+        ):
+            self.analysis_result_status = (
+                "Analysis error"
+            )
+
+            self.status_value_label.setText(
+                "Analysis error"
+            )
+
+            return
+
+        total_peaks = results.get(
+            "total_peaks",
+            0,
+        )
+
+        status = results.get(
+            "status",
+            "Analysis completed",
+        )
+
+        self.set_peak_count(
+            total_peaks
+        )
+
+        self.analysis_result_status = (
+            status
+        )
+
+        if (
+            status
+            == "Analysis completed"
+        ):
+            self.status_value_label.setText(
+                "Completed"
+            )
+
+        elif (
+            status
+            == "Analysis stopped"
+        ):
+            self.status_value_label.setText(
+                "Stopped"
+            )
+
+        else:
+            self.status_value_label.setText(
+                status
+            )
+
+    # =============================================================
+    # ANALYSIS ERROR
+    # =============================================================
+
+    @Slot(tuple)
+    def analysis_error(
+        self,
+        error_data,
+    ):
+        self.analysis_result_status = (
+            "Analysis error"
+        )
+
+        self.status_value_label.setText(
+            "Analysis error"
+        )
+
+        print(
+            "Signal analysis failed:",
+            error_data,
         )
 
     # =============================================================
@@ -1727,9 +1965,15 @@ class SignalAppWidget(QWidget):
     ):
         self.signal_analyzer.stop()
 
-        self.status_value_label.setText(
-            "Stopped"
-        )
+        if self.analysis_running:
+            self.status_value_label.setText(
+                "Stopping..."
+            )
+
+        else:
+            self.status_value_label.setText(
+                "Stopped"
+            )
 
     # =============================================================
     # INITIAL WINDOW
@@ -1742,17 +1986,51 @@ class SignalAppWidget(QWidget):
         if self.signal_path is None:
             return
 
+        total_seconds = (
+            self.get_total_duration()
+        )
+
+        visible_end = min(
+            20.0,
+            total_seconds,
+        )
+
+        if visible_end <= 0:
+            return
+
+        self.signal_window_chart.preserve_visible_range(
+            0.0,
+            visible_end,
+        )
+
+        start_sample = 0
+
+        end_sample = int(
+            visible_end
+            * self.signal_analyzer.SAMPLE_RATE
+        )
+
         self.status_value_label.setText(
             "Loading..."
         )
 
-        self.show_loading_indicator()
+        self.show_loading_indicator(
+            "Loading data..."
+        )
 
         worker = Worker(
-            self.signal_analyzer.current_window,
+            self.signal_analyzer.load_window,
             signal_path=self.signal_path,
+            start_x=start_sample,
+            end_x=end_sample,
             set_chart_axis_y=self.chart_set_axis_y,
             update_chart=self.chart_update_data,
+            update_peaks=self.chart_update_peaks,
+            update_position=False,
+        )
+
+        worker.signals.result.connect(
+            self.set_peak_count
         )
 
         worker.signals.finished.connect(
@@ -1773,9 +2051,10 @@ class SignalAppWidget(QWidget):
     ):
         self.hide_loading_indicator()
 
-        self.status_value_label.setText(
-            "Ready"
-        )
+        if not self.analysis_running:
+            self.status_value_label.setText(
+                "Ready"
+            )
 
         self.update_navigation_buttons()
 
@@ -1787,11 +2066,27 @@ class SignalAppWidget(QWidget):
     def analysis_finished(
         self
     ):
+        self.analysis_running = False
+
         self.hide_loading_indicator()
 
-        self.status_value_label.setText(
-            "Finished"
+        self.start_button.setEnabled(
+            self.signal_path is not None
+            and self.signal_path.suffix.lower()
+            == ".npy"
         )
+
+        self.stop_button.setEnabled(
+            False
+        )
+
+        if (
+            self.analysis_result_status
+            is None
+        ):
+            self.status_value_label.setText(
+                "Finished"
+            )
 
         self.update_navigation_buttons()
 
@@ -1799,13 +2094,19 @@ class SignalAppWidget(QWidget):
     # PEAK COUNT
     # =============================================================
 
+    @Slot(object)
     def set_peak_count(
         self,
-        peak_count: int,
+        peak_count,
     ):
+        if peak_count is None:
+            return
+
         self.peaks_value_label.setText(
             str(
-                peak_count
+                int(
+                    peak_count
+                )
             )
         )
 
@@ -1817,14 +2118,16 @@ class SignalAppWidget(QWidget):
         self,
         seconds: float,
     ) -> str:
-
         seconds = max(
             0,
-            int(seconds),
+            int(
+                seconds
+            ),
         )
 
         hours = (
-            seconds // 3600
+            seconds
+            // 3600
         )
 
         minutes = (
@@ -1836,7 +2139,6 @@ class SignalAppWidget(QWidget):
         )
 
         if hours > 0:
-
             return (
                 f"{hours:02d}:"
                 f"{minutes:02d}:"

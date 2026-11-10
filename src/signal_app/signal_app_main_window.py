@@ -44,25 +44,25 @@ class SignalAppMainWindow(QMainWindow):
     ):
         super().__init__()
 
-        # ---------------------------------------------------------
+        # =========================================================
         # WINDOW
-        # ---------------------------------------------------------
+        # =========================================================
 
         self.setWindowTitle(
             "Signal Analyzer"
         )
 
-        # ---------------------------------------------------------
+        # =========================================================
         # THREAD POOL
-        # ---------------------------------------------------------
+        # =========================================================
 
         self.threadpool = (
             QThreadPool.globalInstance()
         )
 
-        # ---------------------------------------------------------
+        # =========================================================
         # CONVERSION STATE
-        # ---------------------------------------------------------
+        # =========================================================
 
         self.conversion_progress: (
             ConversionProgress | None
@@ -76,11 +76,13 @@ class SignalAppMainWindow(QMainWindow):
             Path | None
         ) = None
 
-        self.load_after_conversion = False
+        self.load_after_conversion = (
+            False
+        )
 
-        # ---------------------------------------------------------
+        # =========================================================
         # MAIN WIDGET
-        # ---------------------------------------------------------
+        # =========================================================
 
         self.signal_app_widget = (
             SignalAppWidget()
@@ -90,21 +92,25 @@ class SignalAppMainWindow(QMainWindow):
             self.signal_app_widget
         )
 
-        # Sidebar Open button
         self.signal_app_widget.open_file_requested.connect(
             self.file_open_action
         )
 
-        # ---------------------------------------------------------
+        # =========================================================
         # FILE MENU
-        # ---------------------------------------------------------
+        # =========================================================
 
         self.file_menu = (
             self.menuBar()
-            .addMenu("&File")
+            .addMenu(
+                "&File"
+            )
         )
 
+        # ---------------------------------------------------------
         # OPEN
+        # ---------------------------------------------------------
+
         file_open_action = (
             self.file_menu.addAction(
                 "Open",
@@ -116,7 +122,10 @@ class SignalAppMainWindow(QMainWindow):
             "Ctrl+O"
         )
 
+        # ---------------------------------------------------------
         # CONVERT
+        # ---------------------------------------------------------
+
         file_convert_action = (
             self.file_menu.addAction(
                 "Convert",
@@ -130,7 +139,10 @@ class SignalAppMainWindow(QMainWindow):
 
         self.file_menu.addSeparator()
 
+        # ---------------------------------------------------------
         # QUIT
+        # ---------------------------------------------------------
+
         file_quit_action = (
             self.file_menu.addAction(
                 "Quit",
@@ -168,6 +180,7 @@ class SignalAppMainWindow(QMainWindow):
             logger.debug(
                 "File->Open: user cancelled file selection."
             )
+
             return
 
         signal_path = Path(
@@ -219,7 +232,10 @@ class SignalAppMainWindow(QMainWindow):
                 )
             )
 
-            # Existing converted file
+            # -----------------------------------------------------
+            # EXISTING NPY
+            # -----------------------------------------------------
+
             if binary_path.is_file():
                 logger.debug(
                     "Found existing binary cache: '%s'",
@@ -236,10 +252,15 @@ class SignalAppMainWindow(QMainWindow):
 
                 return
 
-            # No binary version yet -> automatically convert
+            # -----------------------------------------------------
+            # AUTO CONVERT CSV -> NPY
+            # -----------------------------------------------------
+
             logger.debug(
-                "Binary cache not found. "
-                "Auto-converting CSV to .npy..."
+                (
+                    "Binary cache not found. "
+                    "Auto-converting CSV to .npy..."
+                )
             )
 
             self._start_conversion(
@@ -250,10 +271,17 @@ class SignalAppMainWindow(QMainWindow):
 
             return
 
+        # ---------------------------------------------------------
+        # UNSUPPORTED
+        # ---------------------------------------------------------
+
         QMessageBox.warning(
             self,
             "Unsupported file",
-            "Please select a CSV or NPY signal file.",
+            (
+                "Please select a CSV "
+                "or NPY signal file."
+            ),
         )
 
     # =============================================================
@@ -278,6 +306,7 @@ class SignalAppMainWindow(QMainWindow):
             logger.debug(
                 "File->Convert: user cancelled file selection."
             )
+
             return
 
         source_path = Path(
@@ -309,6 +338,7 @@ class SignalAppMainWindow(QMainWindow):
             logger.debug(
                 "File->Convert: user cancelled output selection."
             )
+
             return
 
         target_path = Path(
@@ -330,16 +360,19 @@ class SignalAppMainWindow(QMainWindow):
         # ---------------------------------------------------------
 
         if target_path.exists():
-            answer = QMessageBox.question(
-                self,
-                "Replace existing file?",
-                (
-                    f"{target_path.name} already exists.\n\n"
-                    "Do you want to replace it?"
-                ),
-                QMessageBox.Yes
-                | QMessageBox.No,
-                QMessageBox.No,
+            answer = (
+                QMessageBox.question(
+                    self,
+                    "Replace existing file?",
+                    (
+                        f"{target_path.name} "
+                        "already exists.\n\n"
+                        "Do you want to replace it?"
+                    ),
+                    QMessageBox.Yes
+                    | QMessageBox.No,
+                    QMessageBox.No,
+                )
             )
 
             if (
@@ -355,8 +388,11 @@ class SignalAppMainWindow(QMainWindow):
                 QMessageBox.critical(
                     self,
                     "Unable to replace file",
-                    str(error),
+                    str(
+                        error
+                    ),
                 )
+
                 return
 
         self._start_conversion(
@@ -375,7 +411,6 @@ class SignalAppMainWindow(QMainWindow):
         target_path: Path,
         load_after: bool,
     ):
-        # Do not start two conversions at the same time
         if (
             self.active_converter
             is not None
@@ -384,9 +419,11 @@ class SignalAppMainWindow(QMainWindow):
                 self,
                 "Conversion already running",
                 (
-                    "A signal conversion is already running."
+                    "A signal conversion "
+                    "is already running."
                 ),
             )
+
             return
 
         self.conversion_target = (
@@ -406,7 +443,7 @@ class SignalAppMainWindow(QMainWindow):
         )
 
         # ---------------------------------------------------------
-        # CUSTOM PROGRESS WINDOW
+        # PROGRESS DIALOG
         # ---------------------------------------------------------
 
         self.conversion_progress = (
@@ -471,8 +508,12 @@ class SignalAppMainWindow(QMainWindow):
     ):
         if not success:
             logger.debug(
-                "Signal conversion cancelled or failed."
+                (
+                    "Signal conversion "
+                    "cancelled or failed."
+                )
             )
+
             return
 
         if (
@@ -482,16 +523,24 @@ class SignalAppMainWindow(QMainWindow):
             return
 
         if (
-            not self.conversion_target.is_file()
+            not self.conversion_target
+            .is_file()
         ):
             logger.error(
-                "Conversion finished but output file does not exist: '%s'",
+                (
+                    "Conversion finished but "
+                    "output file does not exist: '%s'"
+                ),
                 self.conversion_target,
             )
+
             return
 
         logger.debug(
-            "Conversion finished successfully: '%s'",
+            (
+                "Conversion finished "
+                "successfully: '%s'"
+            ),
             self.conversion_target,
         )
 
@@ -504,8 +553,8 @@ class SignalAppMainWindow(QMainWindow):
                 target_path
             )
 
-            # Let the conversion dialog close first,
-            # then load the new binary signal.
+            # Give the progress dialog time to close
+            # before loading the new signal.
             QTimer.singleShot(
                 100,
                 lambda: (
@@ -533,8 +582,10 @@ class SignalAppMainWindow(QMainWindow):
             self,
             "Conversion failed",
             (
-                "The signal could not be converted.\n\n"
-                "Check the terminal for more information."
+                "The signal could not "
+                "be converted.\n\n"
+                "Check the terminal "
+                "for more information."
             ),
         )
 
@@ -553,13 +604,21 @@ class SignalAppMainWindow(QMainWindow):
 
             self.conversion_progress.deleteLater()
 
-            self.conversion_progress = None
+            self.conversion_progress = (
+                None
+            )
 
-        self.active_converter = None
+        self.active_converter = (
+            None
+        )
 
-        self.conversion_target = None
+        self.conversion_target = (
+            None
+        )
 
-        self.load_after_conversion = False
+        self.load_after_conversion = (
+            False
+        )
 
     # =============================================================
     # CLOSE APPLICATION
@@ -569,14 +628,12 @@ class SignalAppMainWindow(QMainWindow):
         self,
         event: QCloseEvent,
     ) -> None:
-        # Cancel conversion if one is running
         if (
             self.active_converter
             is not None
         ):
             self.active_converter.cancel()
 
-        # Stop signal processing
         self.signal_app_widget.stop_signal_analyser()
 
         logger.debug(

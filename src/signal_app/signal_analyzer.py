@@ -3,6 +3,9 @@ from pathlib import Path
 
 import numpy as np
 
+from signal_app.signal_processor import SignalProcessor
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -14,9 +17,11 @@ class SignalAnalyzer:
 
         self.running = False
 
-        # Backend window size used for current_window().
-        # UI navigation is handled separately.
-        self.window_size = 60 * self.SAMPLE_RATE
+        # 60 seconds at 50 kHz
+        self.window_size = (
+            60
+            * self.SAMPLE_RATE
+        )
 
         self.x = 0
         self.max_x = 0
@@ -27,9 +32,9 @@ class SignalAnalyzer:
         # Maximum number of points sent to the chart.
         self.max_chart_points = 300_000
 
-    # -------------------------------------------------------------
+    # =============================================================
     # MEMMAP
-    # -------------------------------------------------------------
+    # =============================================================
 
     def _get_memmap_signal(self):
         if (
@@ -46,7 +51,8 @@ class SignalAnalyzer:
         )
 
         num_rows = (
-            flat_signal.shape[0] // 2
+            flat_signal.shape[0]
+            // 2
         )
 
         if num_rows <= 0:
@@ -56,7 +62,10 @@ class SignalAnalyzer:
             self.signal_path,
             dtype=np.int16,
             mode="r",
-            shape=(num_rows, 2),
+            shape=(
+                num_rows,
+                2,
+            ),
             order="C",
         )
 
@@ -64,9 +73,9 @@ class SignalAnalyzer:
 
         return signal
 
-    # -------------------------------------------------------------
+    # =============================================================
     # DURATION
-    # -------------------------------------------------------------
+    # =============================================================
 
     def get_duration_seconds(
         self,
@@ -75,7 +84,9 @@ class SignalAnalyzer:
         if signal_path is not None:
             self.signal_path = signal_path
 
-        signal = self._get_memmap_signal()
+        signal = (
+            self._get_memmap_signal()
+        )
 
         if signal is None:
             return 0.0
@@ -85,16 +96,18 @@ class SignalAnalyzer:
             / self.SAMPLE_RATE
         )
 
-    # -------------------------------------------------------------
+    # =============================================================
     # STOP
-    # -------------------------------------------------------------
+    # =============================================================
 
-    def stop(self):
+    def stop(
+        self
+    ):
         self.running = False
 
-    # -------------------------------------------------------------
+    # =============================================================
     # LOAD WINDOW
-    # -------------------------------------------------------------
+    # =============================================================
 
     def load_window(
         self,
@@ -103,28 +116,32 @@ class SignalAnalyzer:
         end_x: int,
         set_chart_axis_y=None,
         update_chart=None,
+        update_peaks=None,
         progress_callback=None,
         update_position: bool = True,
     ):
         """
-        Load a requested part of the memmap signal.
-
-        update_position=False is used by frontend navigation
-        such as panning, slider and keyboard shortcuts.
+        Loads the requested signal range, applies the existing
+        preprocessing and peak detection, updates the graph and
+        returns the number of detected peaks.
         """
 
         self.signal_path = signal_path
 
-        signal = self._get_memmap_signal()
+        signal = (
+            self._get_memmap_signal()
+        )
 
         if signal is None:
             logger.error(
                 "Unable to open signal file: %s",
                 signal_path,
             )
-            return
+            return 0
 
-        total_samples = signal.shape[0]
+        total_samples = (
+            signal.shape[0]
+        )
 
         start_x = max(
             0,
@@ -137,12 +154,118 @@ class SignalAnalyzer:
         )
 
         if end_x <= start_x:
-            return
+            return 0
 
         if update_position:
             self.x = start_x
 
-        self.max_x = total_samples
+        self.max_x = (
+            total_samples
+        )
+
+        # ---------------------------------------------------------
+        # READ SIGNAL
+        # ---------------------------------------------------------
+
+        y_array = (
+            signal[
+                start_x:end_x,
+                1,
+            ]
+            .astype(
+                np.float64,
+                copy=True,
+            )
+        )
+
+        if y_array.size == 0:
+            return 0
+
+        y_array = np.nan_to_num(
+            y_array,
+            nan=0.0,
+        )
+
+        # ---------------------------------------------------------
+        # SIGNAL PROCESSING
+        # ---------------------------------------------------------
+
+        y_array = (
+            SignalProcessor
+            .remove_baseline(
+                y_array,
+                window_size=50000,
+            )
+        )
+
+        y_array = (
+            SignalProcessor
+            .smooth_signal(
+                y_array,
+                window_length=51,
+                polyorder=3,
+            )
+        )
+
+        y_array = np.maximum(
+            y_array,
+            0.0,
+        )
+
+        # ---------------------------------------------------------
+        # PEAK DETECTION
+        # ---------------------------------------------------------
+
+        peaks, _ = (
+            SignalProcessor
+            .detect_peaks(
+                y_array,
+                height=100.0,
+                prominence=50.0,
+            )
+        )
+
+        peak_count = (
+            len(peaks)
+        )
+
+        # ---------------------------------------------------------
+        # PEAK MARKER COORDINATES
+        # ---------------------------------------------------------
+
+        peak_x = (
+            (
+                start_x
+                + peaks.astype(
+                    np.int64
+                )
+            )
+            .astype(
+                np.float64
+            )
+            / self.SAMPLE_RATE
+        )
+
+        peak_y = (
+            y_array[
+                peaks
+            ]
+            .astype(
+                np.float64,
+                copy=True,
+            )
+        )
+
+        peak_x = (
+            peak_x.astype(
+                np.float64,
+                copy=True,
+            )
+        )
+
+        # ---------------------------------------------------------
+        # DOWNSAMPLE FOR DISPLAY
+        # ---------------------------------------------------------
 
         sample_count = (
             end_x
@@ -155,17 +278,26 @@ class SignalAnalyzer:
             // self.max_chart_points,
         )
 
-        sample_indices = np.arange(
-            start_x,
-            end_x,
-            step,
-            dtype=np.int64,
+        sample_indices = (
+            np.arange(
+                start_x,
+                end_x,
+                step,
+                dtype=np.int64,
+            )
         )
 
-        y_array = (
-            signal[
-                start_x:end_x:step,
-                1,
+        x_array = (
+            sample_indices
+            .astype(
+                np.float64
+            )
+            / self.SAMPLE_RATE
+        )
+
+        display_y = (
+            y_array[
+                ::step
             ]
             .astype(
                 np.float64,
@@ -173,77 +305,124 @@ class SignalAnalyzer:
             )
         )
 
-        x_array = (
-            sample_indices.astype(
-                np.float64
+        # ---------------------------------------------------------
+        # Y AXIS
+        # ---------------------------------------------------------
+
+        valid = (
+            np.isfinite(
+                display_y
             )
-            / self.SAMPLE_RATE
-        )
-
-        if y_array.size == 0:
-            return
-
-        valid = np.isfinite(
-            y_array
         )
 
         if np.any(valid):
             current_min = float(
                 np.min(
-                    y_array[valid]
+                    display_y[
+                        valid
+                    ]
                 )
             )
 
             current_max = float(
                 np.max(
-                    y_array[valid]
+                    display_y[
+                        valid
+                    ]
                 )
             )
 
-            self.y_min = current_min
-            self.y_max = current_max
+            self.y_min = (
+                current_min
+            )
 
-            if set_chart_axis_y is not None:
+            self.y_max = (
+                current_max
+            )
+
+            if (
+                set_chart_axis_y
+                is not None
+            ):
                 set_chart_axis_y.emit(
                     current_min,
                     current_max,
                 )
 
-        if update_chart is not None:
+        # ---------------------------------------------------------
+        # UPDATE SIGNAL GRAPH
+        # ---------------------------------------------------------
+
+        if (
+            update_chart
+            is not None
+        ):
             update_chart.emit(
                 x_array,
-                y_array,
+                display_y,
             )
 
-        if progress_callback is not None:
+        # ---------------------------------------------------------
+        # UPDATE PEAK MARKERS
+        # ---------------------------------------------------------
+
+        if (
+            update_peaks
+            is not None
+        ):
+            update_peaks.emit(
+                peak_x,
+                peak_y,
+            )
+
+        # ---------------------------------------------------------
+        # PROGRESS
+        # ---------------------------------------------------------
+
+        if (
+            progress_callback
+            is not None
+        ):
             progress_callback.emit(
                 100
             )
 
         logger.debug(
-            "Read signal from %s to %s, displayed %s points",
+            (
+                "Read signal from %s to %s, "
+                "displayed %s points, "
+                "found %s peaks"
+            ),
             start_x,
             end_x,
             len(x_array),
+            peak_count,
         )
 
-    # -------------------------------------------------------------
+        return peak_count
+
+    # =============================================================
     # CURRENT WINDOW
-    # -------------------------------------------------------------
+    # =============================================================
 
     def current_window(
         self,
         signal_path: Path,
         set_chart_axis_y=None,
         update_chart=None,
+        update_peaks=None,
         progress_callback=None,
     ):
-        self.signal_path = signal_path
+        self.signal_path = (
+            signal_path
+        )
 
-        signal = self._get_memmap_signal()
+        signal = (
+            self._get_memmap_signal()
+        )
 
         if signal is None:
-            return
+            return 0
 
         end_x = min(
             self.x
@@ -251,25 +430,27 @@ class SignalAnalyzer:
             self.max_x,
         )
 
-        self.load_window(
+        return self.load_window(
             signal_path=signal_path,
             start_x=self.x,
             end_x=end_x,
             set_chart_axis_y=set_chart_axis_y,
             update_chart=update_chart,
+            update_peaks=update_peaks,
             progress_callback=progress_callback,
             update_position=True,
         )
 
-    # -------------------------------------------------------------
+    # =============================================================
     # PREVIOUS BACKEND WINDOW
-    # -------------------------------------------------------------
+    # =============================================================
 
     def previous_window(
         self,
         signal_path: Path,
         set_chart_axis_y=None,
         update_chart=None,
+        update_peaks=None,
         progress_callback=None,
     ):
         self.x = max(
@@ -278,30 +459,36 @@ class SignalAnalyzer:
             - self.window_size,
         )
 
-        self.current_window(
+        return self.current_window(
             signal_path=signal_path,
             set_chart_axis_y=set_chart_axis_y,
             update_chart=update_chart,
+            update_peaks=update_peaks,
             progress_callback=progress_callback,
         )
 
-    # -------------------------------------------------------------
+    # =============================================================
     # NEXT BACKEND WINDOW
-    # -------------------------------------------------------------
+    # =============================================================
 
     def next_window(
         self,
         signal_path: Path,
         set_chart_axis_y=None,
         update_chart=None,
+        update_peaks=None,
         progress_callback=None,
     ):
-        self.signal_path = signal_path
+        self.signal_path = (
+            signal_path
+        )
 
-        signal = self._get_memmap_signal()
+        signal = (
+            self._get_memmap_signal()
+        )
 
         if signal is None:
-            return
+            return 0
 
         last_start = max(
             0,
@@ -315,27 +502,199 @@ class SignalAnalyzer:
             last_start,
         )
 
-        self.current_window(
+        return self.current_window(
             signal_path=signal_path,
             set_chart_axis_y=set_chart_axis_y,
             update_chart=update_chart,
+            update_peaks=update_peaks,
             progress_callback=progress_callback,
         )
 
-    # -------------------------------------------------------------
-    # BACKEND NAVIGATION STATE
-    # -------------------------------------------------------------
+    # =============================================================
+    # NAVIGATION STATE
+    # =============================================================
 
     def has_previous_window(
-        self,
+        self
     ) -> bool:
-        return self.x > 0
+        return (
+            self.x > 0
+        )
 
     def has_next_window(
-        self,
+        self
     ) -> bool:
         return (
             self.x
             + self.window_size
             < self.max_x
         )
+
+    # =============================================================
+    # FULL ANALYSIS
+    # =============================================================
+
+    def run_full_analysis(
+        self,
+        signal_path: Path,
+        progress_callback=None,
+    ) -> dict:
+        """
+        Goes through the entire signal file one window at a time
+        using the existing peak detection and returns the total
+        number of detected peaks.
+        """
+
+        self.signal_path = (
+            signal_path
+        )
+
+        signal = (
+            self._get_memmap_signal()
+        )
+
+        if signal is None:
+            return {
+                "total_peaks": 0,
+                "status": "Error: File not loaded",
+                "total_windows": 0,
+            }
+
+        self.running = True
+
+        total_rows = (
+            signal.shape[0]
+        )
+
+        total_peaks = 0
+
+        window_step = (
+            self.window_size
+        )
+
+        current_start = 0
+        window_count = 0
+
+        total_windows = max(
+            1,
+            (
+                total_rows
+                + window_step
+                - 1
+            )
+            // window_step,
+        )
+
+        while (
+            current_start
+            < total_rows
+            and self.running
+        ):
+            current_end = min(
+                current_start
+                + window_step,
+                total_rows,
+            )
+
+            y_array = (
+                signal[
+                    current_start:current_end,
+                    1,
+                ]
+                .astype(
+                    np.float64,
+                    copy=True,
+                )
+            )
+
+            y_array = np.nan_to_num(
+                y_array,
+                nan=0.0,
+            )
+
+            y_array = (
+                SignalProcessor
+                .remove_baseline(
+                    y_array,
+                    window_size=50000,
+                )
+            )
+
+            y_array = (
+                SignalProcessor
+                .smooth_signal(
+                    y_array,
+                    window_length=51,
+                    polyorder=3,
+                )
+            )
+
+            y_array = np.maximum(
+                y_array,
+                0.0,
+            )
+
+            peaks, _ = (
+                SignalProcessor
+                .detect_peaks(
+                    y_array,
+                    height=100.0,
+                    prominence=50.0,
+                )
+            )
+
+            total_peaks += (
+                len(peaks)
+            )
+
+            current_start += (
+                window_step
+            )
+
+            window_count += 1
+
+            if (
+                progress_callback
+                is not None
+            ):
+                progress_percent = int(
+                    (
+                        window_count
+                        / total_windows
+                    )
+                    * 100
+                )
+
+                progress_callback.emit(
+                    min(
+                        100,
+                        progress_percent,
+                    )
+                )
+
+        stopped = (
+            not self.running
+        )
+
+        self.running = False
+
+        if stopped:
+            return {
+                "total_peaks": total_peaks,
+                "status": "Analysis stopped",
+                "total_windows": window_count,
+            }
+
+        if (
+            progress_callback
+            is not None
+        ):
+            progress_callback.emit(
+                100
+            )
+
+        return {
+            "total_peaks": total_peaks,
+            "status": "Analysis completed",
+            "total_windows": window_count,
+        }

@@ -7,17 +7,20 @@ from PySide6.QtCharts import (
     QChart,
     QChartView,
     QLineSeries,
+    QScatterSeries,
     QValueAxis,
 )
 
 from PySide6.QtCore import (
-    QPoint,
     Qt,
     Signal,
     Slot,
 )
 
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import (
+    QColor,
+    QPainter,
+)
 
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -25,69 +28,39 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-logger = logging.getLogger(__name__)
+
+logger = logging.getLogger(
+    __name__
+)
 
 
 class PannableChartView(QChartView):
-    """
-    QChartView that supports horizontal panning
-    with the left mouse button.
-    """
-
-    visible_range_changed = Signal(
-        float,
-        float,
-    )
-
-    buffer_load_requested = Signal(
-        float,
-        float,
-    )
-
     def __init__(
         self,
         chart: QChart,
-        axis_x: QValueAxis,
+        owner,
     ):
         super().__init__(
             chart
         )
 
-        self.axis_x = axis_x
+        self.owner = owner
 
         self.dragging = False
 
-        self.last_mouse_position = QPoint()
+        self.last_mouse_x = 0.0
 
-        # Currently loaded signal buffer boundaries
-        self.data_min_x = 0.0
-        self.data_max_x = 0.0
-
-        # Prevent several simultaneous buffer requests
-        self.load_request_pending = False
+        self.setRenderHint(
+            QPainter.Antialiasing
+        )
 
         self.setMouseTracking(
             True
         )
 
-    # -------------------------------------------------------------
-    # DATA BOUNDS
-    # -------------------------------------------------------------
-
-    def set_data_bounds(
-        self,
-        minimum: float,
-        maximum: float,
-    ):
-        self.data_min_x = minimum
-        self.data_max_x = maximum
-
-        # New buffer has arrived
-        self.load_request_pending = False
-
-    # -------------------------------------------------------------
+    # =============================================================
     # MOUSE PRESS
-    # -------------------------------------------------------------
+    # =============================================================
 
     def mousePressEvent(
         self,
@@ -99,9 +72,8 @@ class PannableChartView(QChartView):
         ):
             self.dragging = True
 
-            self.last_mouse_position = (
-                event.position()
-                .toPoint()
+            self.last_mouse_x = (
+                event.position().x()
             )
 
             self.setCursor(
@@ -109,36 +81,39 @@ class PannableChartView(QChartView):
             )
 
             event.accept()
+
             return
 
         super().mousePressEvent(
             event
         )
 
-    # -------------------------------------------------------------
+    # =============================================================
     # MOUSE MOVE
-    # -------------------------------------------------------------
+    # =============================================================
 
     def mouseMoveEvent(
         self,
         event,
     ):
         if not self.dragging:
-
             super().mouseMoveEvent(
                 event
             )
 
             return
 
-        current_position = (
-            event.position()
-            .toPoint()
+        current_mouse_x = (
+            event.position().x()
         )
 
-        delta_pixels = (
-            current_position.x()
-            - self.last_mouse_position.x()
+        pixel_delta = (
+            current_mouse_x
+            - self.last_mouse_x
+        )
+
+        self.last_mouse_x = (
+            current_mouse_x
         )
 
         plot_width = (
@@ -150,75 +125,41 @@ class PannableChartView(QChartView):
         if plot_width <= 0:
             return
 
-        current_min = float(
-            self.axis_x.min()
-        )
-
-        current_max = float(
-            self.axis_x.max()
+        axis = (
+            self.owner.axis_x
         )
 
         visible_width = (
-            current_max
-            - current_min
+            float(
+                axis.max()
+            )
+            - float(
+                axis.min()
+            )
         )
 
         if visible_width <= 0:
             return
 
-        # Convert horizontal mouse movement
-        # from pixels to seconds
         seconds_per_pixel = (
             visible_width
             / plot_width
         )
 
-        time_delta = (
-            -delta_pixels
+        seconds_delta = (
+            -pixel_delta
             * seconds_per_pixel
         )
 
-        new_min = (
-            current_min
-            + time_delta
-        )
-
-        new_max = (
-            current_max
-            + time_delta
-        )
-
-        # Signal cannot have negative time
-        if new_min < 0:
-
-            new_max -= new_min
-
-            new_min = 0.0
-
-        self.axis_x.setRange(
-            new_min,
-            new_max,
-        )
-
-        self.visible_range_changed.emit(
-            new_min,
-            new_max,
-        )
-
-        self.last_mouse_position = (
-            current_position
-        )
-
-        self._check_buffer_edges(
-            new_min,
-            new_max,
+        self.owner.pan_by_seconds(
+            seconds_delta
         )
 
         event.accept()
 
-    # -------------------------------------------------------------
+    # =============================================================
     # MOUSE RELEASE
-    # -------------------------------------------------------------
+    # =============================================================
 
     def mouseReleaseEvent(
         self,
@@ -227,6 +168,7 @@ class PannableChartView(QChartView):
         if (
             event.button()
             == Qt.LeftButton
+            and self.dragging
         ):
             self.dragging = False
 
@@ -234,88 +176,18 @@ class PannableChartView(QChartView):
                 Qt.ArrowCursor
             )
 
+            self.owner.request_current_range()
+
             event.accept()
+
             return
 
         super().mouseReleaseEvent(
             event
         )
 
-    # -------------------------------------------------------------
-    # BUFFER EDGE CHECK
-    # -------------------------------------------------------------
-
-    def _check_buffer_edges(
-        self,
-        visible_min: float,
-        visible_max: float,
-    ):
-        """
-        Request another data buffer before the visible
-        area reaches the edge of currently loaded data.
-        """
-
-        if self.load_request_pending:
-            return
-
-        if (
-            self.data_max_x
-            <= self.data_min_x
-        ):
-            return
-
-        loaded_width = (
-            self.data_max_x
-            - self.data_min_x
-        )
-
-        # Start loading before actual edge is reached
-        preload_margin = (
-            loaded_width
-            * 0.20
-        )
-
-        near_left = (
-            visible_min
-            <= (
-                self.data_min_x
-                + preload_margin
-            )
-            and self.data_min_x > 0
-        )
-
-        near_right = (
-            visible_max
-            >= (
-                self.data_max_x
-                - preload_margin
-            )
-        )
-
-        if (
-            near_left
-            or near_right
-        ):
-            self.load_request_pending = True
-
-            self.buffer_load_requested.emit(
-                visible_min,
-                visible_max,
-            )
-
 
 class SignalWindowChartWidget(QWidget):
-    """
-    Signal chart widget.
-
-    Handles:
-    - drawing the signal
-    - horizontal panning
-    - visible time range
-    - automatic buffer requests
-    - Y-axis visualization
-    """
-
     visible_range_changed = Signal(
         float,
         float,
@@ -326,25 +198,26 @@ class SignalWindowChartWidget(QWidget):
         float,
     )
 
-    def __init__(self):
+    def __init__(
+        self
+    ):
         super().__init__()
 
-        self.series: QLineSeries | None = None
-        self.axis_x: QValueAxis | None = None
-        self.axis_y: QValueAxis | None = None
+        # ---------------------------------------------------------
+        # SETTINGS
+        # ---------------------------------------------------------
 
-        # When a new buffer is loaded while panning,
-        # keep the user's current visible range.
-        self.keep_visible_range = False
+        self.minimum_y_range = (
+            150.0
+        )
 
-        self.saved_visible_min = 0.0
-        self.saved_visible_max = 0.0
+        self.loaded_min_x = 0.0
+        self.loaded_max_x = 0.0
 
-        # Minimum vertical range shown in the chart.
-        #
-        # This prevents small background noise from
-        # filling the whole chart vertically.
-        self.minimum_y_range = 150.0
+        self.preserved_visible_range: (
+            tuple[float, float]
+            | None
+        ) = None
 
         # ---------------------------------------------------------
         # CHART
@@ -352,198 +225,20 @@ class SignalWindowChartWidget(QWidget):
 
         self.chart = QChart()
 
-        self.add_series(
-            "Amplitude"
+        self.chart.setAnimationOptions(
+            QChart.NoAnimation
         )
 
         # ---------------------------------------------------------
-        # CHART VIEW
+        # SIGNAL SERIES
         # ---------------------------------------------------------
 
-        self.chart_view = (
-            PannableChartView(
-                self.chart,
-                self.axis_x,
-            )
+        self.series = (
+            QLineSeries()
         )
-
-        self.chart_view.setRenderHint(
-            QPainter.Antialiasing
-        )
-
-        self.chart_view.visible_range_changed.connect(
-            self.visible_range_changed.emit
-        )
-
-        self.chart_view.buffer_load_requested.connect(
-            self._buffer_requested
-        )
-
-        # ---------------------------------------------------------
-        # LAYOUT
-        # ---------------------------------------------------------
-
-        self.main_layout = QHBoxLayout()
-
-        self.main_layout.setContentsMargins(
-            0,
-            0,
-            0,
-            0,
-        )
-
-        size = QSizePolicy(
-            QSizePolicy.Expanding,
-            QSizePolicy.Expanding,
-        )
-
-        self.chart_view.setSizePolicy(
-            size
-        )
-
-        self.main_layout.addWidget(
-            self.chart_view
-        )
-
-        self.setLayout(
-            self.main_layout
-        )
-
-    # -------------------------------------------------------------
-    # PRESERVE CURRENT VIEW
-    # -------------------------------------------------------------
-
-    def preserve_visible_range(
-        self,
-        start_seconds: float,
-        end_seconds: float,
-    ):
-        """
-        Preserve current visible X-axis range after
-        another signal buffer is loaded.
-        """
-
-        self.saved_visible_min = (
-            start_seconds
-        )
-
-        self.saved_visible_max = (
-            end_seconds
-        )
-
-        self.keep_visible_range = True
-
-    # -------------------------------------------------------------
-    # BUFFER REQUEST
-    # -------------------------------------------------------------
-
-    @Slot(float, float)
-    def _buffer_requested(
-        self,
-        start_seconds: float,
-        end_seconds: float,
-    ):
-        self.preserve_visible_range(
-            start_seconds,
-            end_seconds,
-        )
-
-        self.buffer_load_requested.emit(
-            start_seconds,
-            end_seconds,
-        )
-
-    # -------------------------------------------------------------
-    # Y AXIS
-    # -------------------------------------------------------------
-
-    @Slot(float, float)
-    def set_axis_y(
-        self,
-        min_y: float,
-        max_y: float,
-    ):
-        """
-        Update the Y-axis.
-
-        Small background noise should not fill the entire
-        chart vertically, so a minimum visible Y range is used.
-        """
-
-        # Safety check
-        if not (
-            np.isfinite(min_y)
-            and np.isfinite(max_y)
-        ):
-            return
-
-        data_range = (
-            max_y
-            - min_y
-        )
-
-        # If the signal variation is small,
-        # use a larger fixed Y range.
-        if (
-            data_range
-            < self.minimum_y_range
-        ):
-            center = (
-                min_y
-                + max_y
-            ) / 2.0
-
-            half_range = (
-                self.minimum_y_range
-                / 2.0
-            )
-
-            axis_min = (
-                center
-                - half_range
-            )
-
-            axis_max = (
-                center
-                + half_range
-            )
-
-        else:
-
-            # Real larger signal changes or peaks exist.
-            # Use actual signal range with 5 % padding.
-            padding = (
-                data_range
-                * 0.05
-            )
-
-            axis_min = (
-                min_y
-                - padding
-            )
-
-            axis_max = (
-                max_y
-                + padding
-            )
-
-        self.axis_y.setRange(
-            axis_min,
-            axis_max,
-        )
-
-    # -------------------------------------------------------------
-    # CREATE SERIES AND AXES
-    # -------------------------------------------------------------
-
-    def add_series(
-        self,
-        name: str,
-    ):
-        self.series = QLineSeries()
 
         self.series.setName(
-            name
+            "Amplitude"
         )
 
         self.chart.addSeries(
@@ -551,10 +246,48 @@ class SignalWindowChartWidget(QWidget):
         )
 
         # ---------------------------------------------------------
+        # PEAK SERIES
+        # ---------------------------------------------------------
+
+        self.peak_series = (
+            QScatterSeries()
+        )
+
+        self.peak_series.setName(
+            "Detected peaks"
+        )
+
+        self.peak_series.setMarkerShape(
+            QScatterSeries.MarkerShapeCircle
+        )
+
+        self.peak_series.setMarkerSize(
+            8.0
+        )
+
+        self.peak_series.setColor(
+            QColor(
+                "#E53935"
+            )
+        )
+
+        self.peak_series.setBorderColor(
+            QColor(
+                "#B71C1C"
+            )
+        )
+
+        self.chart.addSeries(
+            self.peak_series
+        )
+
+        # ---------------------------------------------------------
         # X AXIS
         # ---------------------------------------------------------
 
-        self.axis_x = QValueAxis()
+        self.axis_x = (
+            QValueAxis()
+        )
 
         self.axis_x.setTickCount(
             10
@@ -577,14 +310,20 @@ class SignalWindowChartWidget(QWidget):
             self.axis_x
         )
 
+        self.peak_series.attachAxis(
+            self.axis_x
+        )
+
         # ---------------------------------------------------------
         # Y AXIS
         # ---------------------------------------------------------
 
-        self.axis_y = QValueAxis()
+        self.axis_y = (
+            QValueAxis()
+        )
 
         self.axis_y.setTickCount(
-            10
+            8
         )
 
         self.axis_y.setLabelFormat(
@@ -604,9 +343,150 @@ class SignalWindowChartWidget(QWidget):
             self.axis_y
         )
 
-    # -------------------------------------------------------------
-    # UPDATE SIGNAL DATA
-    # -------------------------------------------------------------
+        self.peak_series.attachAxis(
+            self.axis_y
+        )
+
+        # Initial ranges
+        self.axis_x.setRange(
+            0.0,
+            20.0,
+        )
+
+        self.axis_y.setRange(
+            -75.0,
+            75.0,
+        )
+
+        # ---------------------------------------------------------
+        # CHART VIEW
+        # ---------------------------------------------------------
+
+        self.chart_view = (
+            PannableChartView(
+                self.chart,
+                self,
+            )
+        )
+
+        self.chart_view.setSizePolicy(
+            QSizePolicy.Expanding,
+            QSizePolicy.Expanding,
+        )
+
+        # ---------------------------------------------------------
+        # LAYOUT
+        # ---------------------------------------------------------
+
+        self.main_layout = (
+            QHBoxLayout(
+                self
+            )
+        )
+
+        self.main_layout.setContentsMargins(
+            0,
+            0,
+            0,
+            0,
+        )
+
+        self.main_layout.addWidget(
+            self.chart_view
+        )
+
+    # =============================================================
+    # SET Y AXIS
+    # =============================================================
+
+    @Slot(float, float)
+    def set_axis_y(
+        self,
+        min_y: float,
+        max_y: float,
+    ):
+        if (
+            not np.isfinite(
+                min_y
+            )
+            or not np.isfinite(
+                max_y
+            )
+        ):
+            return
+
+        current_range = (
+            max_y
+            - min_y
+        )
+
+        if current_range <= 0:
+            center = (
+                min_y
+            )
+
+            min_y = (
+                center
+                - self.minimum_y_range
+                / 2
+            )
+
+            max_y = (
+                center
+                + self.minimum_y_range
+                / 2
+            )
+
+        elif (
+            current_range
+            < self.minimum_y_range
+        ):
+            center = (
+                min_y
+                + max_y
+            ) / 2.0
+
+            half_range = (
+                self.minimum_y_range
+                / 2.0
+            )
+
+            min_y = (
+                center
+                - half_range
+            )
+
+            max_y = (
+                center
+                + half_range
+            )
+
+        else:
+            padding = (
+                current_range
+                * 0.05
+            )
+
+            min_y -= (
+                padding
+            )
+
+            max_y += (
+                padding
+            )
+
+        self.axis_y.setRange(
+            float(
+                min_y
+            ),
+            float(
+                max_y
+            ),
+        )
+
+    # =============================================================
+    # REPLACE SIGNAL DATA
+    # =============================================================
 
     @Slot(
         np.ndarray,
@@ -617,13 +497,6 @@ class SignalWindowChartWidget(QWidget):
         x: np.ndarray,
         y: np.ndarray,
     ):
-        """
-        Replace signal data shown in the chart.
-
-        This method only affects visualization.
-        It does not modify the original signal data.
-        """
-
         start_time = (
             time.time()
         )
@@ -634,143 +507,263 @@ class SignalWindowChartWidget(QWidget):
         ):
             return
 
-        # QtChart replaceNp works most reliably
-        # with independent float64 arrays.
         if (
-            x.dtype != np.float64
+            x.dtype
+            != np.float64
             or x.base is not None
         ):
-            x = np.asarray(
-                x,
-                dtype=np.float64,
-            ).copy()
+            x = (
+                x.astype(
+                    np.float64
+                )
+                .copy()
+            )
 
         if (
-            y.dtype != np.float64
+            y.dtype
+            != np.float64
             or y.base is not None
         ):
-            y = np.asarray(
-                y,
-                dtype=np.float64,
-            ).copy()
+            y = (
+                y.astype(
+                    np.float64
+                )
+                .copy()
+            )
 
         self.series.replaceNp(
             x,
             y,
         )
 
-        # ---------------------------------------------------------
-        # CURRENT DATA BOUNDS
-        # ---------------------------------------------------------
-
-        data_min = float(
-            np.nanmin(x)
+        self.loaded_min_x = float(
+            np.min(
+                x
+            )
         )
 
-        data_max = float(
-            np.nanmax(x)
-        )
-
-        self.chart_view.set_data_bounds(
-            data_min,
-            data_max,
+        self.loaded_max_x = float(
+            np.max(
+                x
+            )
         )
 
         # ---------------------------------------------------------
-        # X AXIS
+        # KEEP REQUESTED VISIBLE RANGE
         # ---------------------------------------------------------
-
-        if self.keep_visible_range:
-
-            visible_min = (
-                self.saved_visible_min
-            )
-
-            visible_max = (
-                self.saved_visible_max
-            )
-
-            visible_width = (
-                visible_max
-                - visible_min
-            )
-
-            # Keep view inside available data
-            if visible_min < data_min:
-
-                visible_min = (
-                    data_min
-                )
-
-                visible_max = (
-                    visible_min
-                    + visible_width
-                )
-
-            if visible_max > data_max:
-
-                visible_max = (
-                    data_max
-                )
-
-                visible_min = max(
-                    data_min,
-                    visible_max
-                    - visible_width,
-                )
-
-            self.keep_visible_range = False
-
-        else:
-
-            data_width = (
-                data_max
-                - data_min
-            )
-
-            # Initially show 20 seconds
-            visible_width = min(
-                20.0,
-                data_width,
-            )
-
-            visible_min = (
-                data_min
-            )
-
-            visible_max = (
-                data_min
-                + visible_width
-            )
 
         if (
-            visible_max
-            <= visible_min
+            self.preserved_visible_range
+            is not None
         ):
-            visible_max = (
-                visible_min
-                + 1.0
+            visible_min, visible_max = (
+                self.preserved_visible_range
             )
 
-        self.axis_x.setRange(
-            visible_min,
-            visible_max,
-        )
+            self.axis_x.setRange(
+                visible_min,
+                visible_max,
+            )
 
-        # ---------------------------------------------------------
-        # CURRENT RANGE SIGNAL
-        # ---------------------------------------------------------
+            self.preserved_visible_range = (
+                None
+            )
 
-        self.visible_range_changed.emit(
-            visible_min,
-            visible_max,
+        else:
+            self.axis_x.setRange(
+                self.loaded_min_x,
+                self.loaded_max_x,
+            )
+
+        self.emit_visible_range()
+
+        end_time = (
+            time.time()
         )
 
         logger.debug(
             "Finished updating chart in %.2f ms",
             (
-                time.time()
+                end_time
                 - start_time
             )
             * 1000,
+        )
+
+    # =============================================================
+    # REPLACE PEAK MARKERS
+    # =============================================================
+
+    @Slot(
+        np.ndarray,
+        np.ndarray,
+    )
+    def replace_peaks(
+        self,
+        peak_x: np.ndarray,
+        peak_y: np.ndarray,
+    ):
+        self.peak_series.clear()
+
+        if (
+            peak_x.size == 0
+            or peak_y.size == 0
+        ):
+            return
+
+        point_count = min(
+            len(
+                peak_x
+            ),
+            len(
+                peak_y
+            ),
+        )
+
+        for index in range(
+            point_count
+        ):
+            self.peak_series.append(
+                float(
+                    peak_x[
+                        index
+                    ]
+                ),
+                float(
+                    peak_y[
+                        index
+                    ]
+                ),
+            )
+
+    # =============================================================
+    # PRESERVE RANGE
+    # =============================================================
+
+    def preserve_visible_range(
+        self,
+        start_seconds: float,
+        end_seconds: float,
+    ):
+        if (
+            end_seconds
+            <= start_seconds
+        ):
+            return
+
+        self.preserved_visible_range = (
+            float(
+                start_seconds
+            ),
+            float(
+                end_seconds
+            ),
+        )
+
+    # =============================================================
+    # PAN
+    # =============================================================
+
+    def pan_by_seconds(
+        self,
+        seconds: float,
+    ):
+        current_min = float(
+            self.axis_x.min()
+        )
+
+        current_max = float(
+            self.axis_x.max()
+        )
+
+        visible_width = (
+            current_max
+            - current_min
+        )
+
+        if visible_width <= 0:
+            return
+
+        new_min = (
+            current_min
+            + seconds
+        )
+
+        new_max = (
+            current_max
+            + seconds
+        )
+
+        # Keep panning inside currently loaded data.
+        if (
+            self.loaded_max_x
+            > self.loaded_min_x
+        ):
+            if (
+                new_min
+                < self.loaded_min_x
+            ):
+                new_min = (
+                    self.loaded_min_x
+                )
+
+                new_max = (
+                    new_min
+                    + visible_width
+                )
+
+            if (
+                new_max
+                > self.loaded_max_x
+            ):
+                new_max = (
+                    self.loaded_max_x
+                )
+
+                new_min = (
+                    new_max
+                    - visible_width
+                )
+
+        self.axis_x.setRange(
+            new_min,
+            new_max,
+        )
+
+        self.emit_visible_range()
+
+    # =============================================================
+    # EMIT CURRENT RANGE
+    # =============================================================
+
+    def emit_visible_range(
+        self
+    ):
+        self.visible_range_changed.emit(
+            float(
+                self.axis_x.min()
+            ),
+            float(
+                self.axis_x.max()
+            ),
+        )
+
+    # =============================================================
+    # REQUEST NEW DATA
+    # =============================================================
+
+    def request_current_range(
+        self
+    ):
+        start_seconds = float(
+            self.axis_x.min()
+        )
+
+        end_seconds = float(
+            self.axis_x.max()
+        )
+
+        self.buffer_load_requested.emit(
+            start_seconds,
+            end_seconds,
         )
