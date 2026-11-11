@@ -15,6 +15,7 @@ from PySide6.QtGui import (
 )
 
 from PySide6.QtWidgets import (
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -31,8 +32,443 @@ from signal_app.signal_window_chart_widget import SignalWindowChartWidget
 from signal_app.worker import Worker
 
 
+# ================================================================
+# FIND ALL PEAKS POPUP
+# ================================================================
+
+class FindAllPeaksPopup(QDialog):
+    def __init__(
+        self,
+        parent=None,
+    ):
+        super().__init__(
+            parent
+        )
+
+        # Popup closes automatically when clicking outside it.
+        self.setWindowFlags(
+            Qt.Popup
+            | Qt.FramelessWindowHint
+        )
+
+        self.setAttribute(
+            Qt.WA_DeleteOnClose,
+            False,
+        )
+
+        # Make the real dialog transparent.
+        # The rounded QFrame below is the visible popup.
+        self.setAttribute(
+            Qt.WA_TranslucentBackground,
+            True,
+        )
+
+        self.setFixedWidth(
+            360
+        )
+
+        self.setStyleSheet(
+            """
+            QDialog {
+                background: transparent;
+            }
+            """
+        )
+
+        # ---------------------------------------------------------
+        # OUTER LAYOUT
+        # ---------------------------------------------------------
+
+        self.outer_layout = QVBoxLayout(
+            self
+        )
+
+        self.outer_layout.setContentsMargins(
+            0,
+            0,
+            0,
+            0,
+        )
+
+        self.outer_layout.setSpacing(
+            0
+        )
+
+        # ---------------------------------------------------------
+        # ROUNDED CONTENT FRAME
+        # ---------------------------------------------------------
+
+        self.content_frame = QFrame()
+
+        self.content_frame.setObjectName(
+            "popupContent"
+        )
+
+        self.content_frame.setStyleSheet(
+            """
+            QFrame#popupContent {
+                background-color: white;
+                border: 1px solid #BFDDE0;
+                border-radius: 12px;
+            }
+
+            QLabel {
+                background: transparent;
+            }
+            """
+        )
+
+        self.outer_layout.addWidget(
+            self.content_frame
+        )
+
+        # ---------------------------------------------------------
+        # MAIN CONTENT LAYOUT
+        # ---------------------------------------------------------
+
+        self.main_layout = QVBoxLayout(
+            self.content_frame
+        )
+
+        self.main_layout.setContentsMargins(
+            20,
+            16,
+            20,
+            20,
+        )
+
+        self.main_layout.setSpacing(
+            14
+        )
+
+        # ---------------------------------------------------------
+        # HEADER
+        # ---------------------------------------------------------
+
+        self.header_layout = QHBoxLayout()
+
+        self.header_layout.setContentsMargins(
+            0,
+            0,
+            0,
+            0,
+        )
+
+        self.title_label = QLabel(
+            "Find all peaks"
+        )
+
+        self.title_label.setStyleSheet(
+            """
+            QLabel {
+                color: #07576D;
+                font-size: 17px;
+                font-weight: bold;
+                background: transparent;
+                border: none;
+            }
+            """
+        )
+
+        self.close_button = QPushButton(
+            "×"
+        )
+
+        self.close_button.setFixedSize(
+            28,
+            28,
+        )
+
+        self.close_button.setCursor(
+            Qt.PointingHandCursor
+        )
+
+        self.close_button.setStyleSheet(
+            """
+            QPushButton {
+                background: transparent;
+                color: #555555;
+                border: none;
+                font-size: 22px;
+                font-weight: bold;
+            }
+
+            QPushButton:hover {
+                background-color: #EEF5F6;
+                border-radius: 6px;
+                color: #07576D;
+            }
+
+            QPushButton:pressed {
+                background-color: #D7E4E6;
+            }
+            """
+        )
+
+        self.close_button.clicked.connect(
+            self.close
+        )
+
+        self.header_layout.addWidget(
+            self.title_label
+        )
+
+        self.header_layout.addStretch()
+
+        self.header_layout.addWidget(
+            self.close_button
+        )
+
+        self.main_layout.addLayout(
+            self.header_layout
+        )
+
+        # ---------------------------------------------------------
+        # STATUS
+        # ---------------------------------------------------------
+
+        self.status_label = QLabel(
+            "Finding peaks..."
+        )
+
+        self.status_label.setStyleSheet(
+            """
+            QLabel {
+                color: #333333;
+                font-size: 14px;
+                font-weight: bold;
+                background: transparent;
+                border: none;
+            }
+            """
+        )
+
+        self.main_layout.addWidget(
+            self.status_label
+        )
+
+        # ---------------------------------------------------------
+        # PROGRESS BAR
+        # ---------------------------------------------------------
+
+        self.progress_bar = QProgressBar()
+
+        self.progress_bar.setRange(
+            0,
+            100,
+        )
+
+        self.progress_bar.setValue(
+            0
+        )
+
+        self.progress_bar.setTextVisible(
+            True
+        )
+
+        self.progress_bar.setFixedHeight(
+            18
+        )
+
+        self.progress_bar.setStyleSheet(
+            """
+            QProgressBar {
+                background-color: #D7E4E6;
+                border: none;
+                border-radius: 9px;
+                text-align: center;
+                color: #07576D;
+                font-size: 11px;
+                font-weight: bold;
+            }
+
+            QProgressBar::chunk {
+                background-color: #34949B;
+                border-radius: 9px;
+            }
+            """
+        )
+
+        self.main_layout.addWidget(
+            self.progress_bar
+        )
+
+        # ---------------------------------------------------------
+        # RESULT
+        # ---------------------------------------------------------
+
+        self.result_label = QLabel(
+            ""
+        )
+
+        self.result_label.setAlignment(
+            Qt.AlignCenter
+        )
+
+        self.result_label.setStyleSheet(
+            """
+            QLabel {
+                color: #07576D;
+                font-size: 26px;
+                font-weight: bold;
+                background: transparent;
+                border: none;
+                padding-top: 8px;
+                padding-bottom: 6px;
+            }
+            """
+        )
+
+        self.result_label.hide()
+
+        self.main_layout.addWidget(
+            self.result_label
+        )
+
+    # ============================================================
+    # RUNNING STATE
+    # ============================================================
+
+    def show_running(
+        self,
+        progress: int = 0,
+    ):
+        self.title_label.setText(
+            "Find all peaks"
+        )
+
+        self.status_label.setText(
+            "Finding peaks..."
+        )
+
+        self.status_label.setStyleSheet(
+            """
+            QLabel {
+                color: #333333;
+                font-size: 14px;
+                font-weight: bold;
+                background: transparent;
+                border: none;
+            }
+            """
+        )
+
+        self.progress_bar.show()
+
+        self.progress_bar.setValue(
+            max(
+                0,
+                min(
+                    100,
+                    int(progress),
+                ),
+            )
+        )
+
+        self.result_label.hide()
+
+        self.adjustSize()
+
+    # ============================================================
+    # UPDATE PROGRESS
+    # ============================================================
+
+    def set_progress(
+        self,
+        progress: int,
+    ):
+        self.progress_bar.setValue(
+            max(
+                0,
+                min(
+                    100,
+                    int(progress),
+                ),
+            )
+        )
+
+    # ============================================================
+    # COMPLETED RESULT
+    # ============================================================
+
+    def show_result(
+        self,
+        peak_count: int,
+    ):
+        self.title_label.setText(
+            "All peaks"
+        )
+
+        self.status_label.setText(
+            "✓ Analysis complete"
+        )
+
+        self.status_label.setStyleSheet(
+            """
+            QLabel {
+                color: #07576D;
+                font-size: 14px;
+                font-weight: bold;
+                background: transparent;
+                border: none;
+            }
+            """
+        )
+
+        self.progress_bar.hide()
+
+        self.result_label.setText(
+            f"{int(peak_count)} peaks found"
+        )
+
+        self.result_label.show()
+
+        self.adjustSize()
+
+    # ============================================================
+    # ERROR
+    # ============================================================
+
+    def show_error(
+        self,
+        message: str = "Analysis failed",
+    ):
+        self.title_label.setText(
+            "Find all peaks"
+        )
+
+        self.status_label.setText(
+            message
+        )
+
+        self.status_label.setStyleSheet(
+            """
+            QLabel {
+                color: #A52828;
+                font-size: 14px;
+                font-weight: bold;
+                background: transparent;
+                border: none;
+            }
+            """
+        )
+
+        self.progress_bar.hide()
+
+        self.result_label.hide()
+
+        self.adjustSize()
+
+
+# ================================================================
+# SIGNAL APP WIDGET
+# ================================================================
+
 class SignalAppWidget(QWidget):
     signal_path: Path | None = None
+
+    DEFAULT_VISIBLE_SECONDS = 20.0
+    BUFFER_SECONDS = 60.0
 
     chart_set_axis_y = Signal(
         float,
@@ -67,12 +503,17 @@ class SignalAppWidget(QWidget):
         self.highlight_color = "#0A6F79"
 
         # ---------------------------------------------------------
-        # STATE
+        # ANALYSIS STATE
         # ---------------------------------------------------------
 
         self.analysis_running = False
+        self.analysis_progress = 0
 
-        self.analysis_result_status = None
+        self.full_analysis_peak_count: (
+            int | None
+        ) = None
+
+        self.analysis_failed = False
 
         # ---------------------------------------------------------
         # MAIN LAYOUT
@@ -137,7 +578,7 @@ class SignalAppWidget(QWidget):
         )
 
         # ---------------------------------------------------------
-        # SIDEBAR TITLE
+        # TITLE
         # ---------------------------------------------------------
 
         self.sidebar_title = QLabel(
@@ -167,12 +608,8 @@ class SignalAppWidget(QWidget):
             "Open signal file"
         )
 
-        self.start_button = QPushButton(
+        self.find_all_peaks_button = QPushButton(
             "Find all peaks"
-        )
-
-        self.stop_button = QPushButton(
-            "Stop"
         )
 
         self.previous_window_button = QPushButton(
@@ -185,8 +622,7 @@ class SignalAppWidget(QWidget):
 
         buttons = [
             self.open_file_button,
-            self.start_button,
-            self.stop_button,
+            self.find_all_peaks_button,
             self.previous_window_button,
             self.next_window_button,
         ]
@@ -240,11 +676,7 @@ class SignalAppWidget(QWidget):
         )
 
         self.sidebar_layout.addWidget(
-            self.start_button
-        )
-
-        self.sidebar_layout.addWidget(
-            self.stop_button
+            self.find_all_peaks_button
         )
 
         self.sidebar_layout.addSpacing(
@@ -262,7 +694,7 @@ class SignalAppWidget(QWidget):
         self.sidebar_layout.addStretch()
 
         # ---------------------------------------------------------
-        # LOADED FILE CARD
+        # FILE CARD
         # ---------------------------------------------------------
 
         self.file_info_frame = QFrame()
@@ -376,10 +808,6 @@ class SignalAppWidget(QWidget):
             15
         )
 
-        # ---------------------------------------------------------
-        # HEADER
-        # ---------------------------------------------------------
-
         self.header_label = QLabel(
             "Dashboard"
         )
@@ -424,10 +852,6 @@ class SignalAppWidget(QWidget):
             15,
         )
 
-        # ---------------------------------------------------------
-        # CHART TITLE
-        # ---------------------------------------------------------
-
         self.chart_title = QLabel(
             "Signal"
         )
@@ -464,7 +888,7 @@ class SignalAppWidget(QWidget):
         )
 
         # ---------------------------------------------------------
-        # TIMELINE SLIDER
+        # TIMELINE
         # ---------------------------------------------------------
 
         self.timeline_slider = QSlider(
@@ -500,31 +924,40 @@ class SignalAppWidget(QWidget):
         )
 
         self.timeline_slider.setStyleSheet(
-            f"""
-            QSlider {{
-                background: transparent;
-            }}
+    f"""
+    QSlider {{
+        background: transparent;
+    }}
 
-            QSlider::groove:horizontal {{
-                height: 6px;
-                background: #D5D5D5;
-                border-radius: 3px;
-            }}
+    QSlider::groove:horizontal {{
+        height: 6px;
+        background: #D5D5D5;
+        border-radius: 3px;
+        margin-left: 8px;
+        margin-right: 8px;
+    }}
 
-            QSlider::handle:horizontal {{
-                background: {self.main_color};
-                width: 16px;
-                height: 16px;
-                margin: -5px 0;
-                border-radius: 8px;
-            }}
+    QSlider::handle:horizontal {{
+        background: {self.main_color};
+        width: 16px;
+        height: 16px;
+        margin: -5px -8px;
+        border-radius: 8px;
+    }}
 
-            QSlider::sub-page:horizontal {{
-                background: {self.secondary_color};
-                border-radius: 3px;
-            }}
-            """
-        )
+    QSlider::sub-page:horizontal {{
+        background: {self.secondary_color};
+        border-radius: 3px;
+        margin-left: 8px;
+    }}
+
+    QSlider::add-page:horizontal {{
+        background: #D5D5D5;
+        border-radius: 3px;
+        margin-right: 8px;
+    }}
+    """
+)
 
         self.chart_layout.addWidget(
             self.timeline_slider
@@ -564,12 +997,10 @@ class SignalAppWidget(QWidget):
         self.slider_time_label.hide()
 
         # ---------------------------------------------------------
-        # SLIDER LABELS
+        # TIMELINE LABELS
         # ---------------------------------------------------------
 
-        self.slider_labels_layout = (
-            QHBoxLayout()
-        )
+        self.slider_labels_layout = QHBoxLayout()
 
         self.slider_start_label = QLabel(
             "00:00"
@@ -649,9 +1080,7 @@ class SignalAppWidget(QWidget):
             """
         )
 
-        self.loading_progress = (
-            QProgressBar()
-        )
+        self.loading_progress = QProgressBar()
 
         self.loading_progress.setRange(
             0,
@@ -701,39 +1130,31 @@ class SignalAppWidget(QWidget):
         )
 
         # ---------------------------------------------------------
-        # INFO BOXES
+        # INFO CARDS
         # ---------------------------------------------------------
 
-        self.info_layout = (
-            QHBoxLayout()
-        )
+        self.info_layout = QHBoxLayout()
 
         self.info_layout.setSpacing(
             15
         )
 
-        self.peaks_box = (
-            self.create_info_box(
-                "Peaks found",
-                "0",
-                self.secondary_color,
-            )
+        self.peaks_box = self.create_info_box(
+            "Peaks found",
+            "0",
+            self.secondary_color,
         )
 
-        self.range_box = (
-            self.create_info_box(
-                "Current range",
-                "--:-- - --:--",
-                "#86BBC0",
-            )
+        self.range_box = self.create_info_box(
+            "Current range",
+            "--:-- - --:--",
+            "#86BBC0",
         )
 
-        self.status_box = (
-            self.create_info_box(
-                "Analysis status",
-                "Ready",
-                "#BEDBDE",
-            )
+        self.status_box = self.create_info_box(
+            "Status",
+            "Ready",
+            "#BEDBDE",
         )
 
         self.info_layout.addWidget(
@@ -751,10 +1172,6 @@ class SignalAppWidget(QWidget):
         self.content_layout.addLayout(
             self.info_layout
         )
-
-        # ---------------------------------------------------------
-        # MAIN COMPONENTS
-        # ---------------------------------------------------------
 
         self.main_layout.addWidget(
             self.sidebar
@@ -775,6 +1192,16 @@ class SignalAppWidget(QWidget):
 
         self.signal_analyzer = (
             SignalAnalyzer()
+        )
+
+        # ---------------------------------------------------------
+        # POPUP
+        # ---------------------------------------------------------
+
+        self.find_all_peaks_popup = (
+            FindAllPeaksPopup(
+                self
+            )
         )
 
         # ---------------------------------------------------------
@@ -804,6 +1231,10 @@ class SignalAppWidget(QWidget):
             self.load_pan_buffer
         )
 
+        self.signal_window_chart.visible_peak_count_changed.connect(
+            self.set_peak_count
+        )
+
         # ---------------------------------------------------------
         # BUTTON CONNECTIONS
         # ---------------------------------------------------------
@@ -812,12 +1243,8 @@ class SignalAppWidget(QWidget):
             self.open_file_requested.emit
         )
 
-        self.start_button.clicked.connect(
-            self.start_signal_analyser
-        )
-
-        self.stop_button.clicked.connect(
-            self.stop_signal_analyser
+        self.find_all_peaks_button.clicked.connect(
+            self.find_all_peaks
         )
 
         self.previous_window_button.clicked.connect(
@@ -828,15 +1255,15 @@ class SignalAppWidget(QWidget):
             self.next_window_signal_analyzer
         )
 
+        self.find_all_peaks_button.setEnabled(
+            False
+        )
+
         self.previous_window_button.setEnabled(
             False
         )
 
         self.next_window_button.setEnabled(
-            False
-        )
-
-        self.stop_button.setEnabled(
             False
         )
 
@@ -857,7 +1284,7 @@ class SignalAppWidget(QWidget):
         )
 
         # ---------------------------------------------------------
-        # KEYBOARD SHORTCUTS
+        # KEYBOARD
         # ---------------------------------------------------------
 
         self.left_shortcut = QShortcut(
@@ -992,26 +1419,17 @@ class SignalAppWidget(QWidget):
             value_label
         )
 
-        if (
-            title
-            == "Peaks found"
-        ):
+        if title == "Peaks found":
             self.peaks_value_label = (
                 value_label
             )
 
-        elif (
-            title
-            == "Current range"
-        ):
+        elif title == "Current range":
             self.range_value_label = (
                 value_label
             )
 
-        elif (
-            title
-            == "Analysis status"
-        ):
+        elif title == "Status":
             self.status_value_label = (
                 value_label
             )
@@ -1019,7 +1437,43 @@ class SignalAppWidget(QWidget):
         return frame
 
     # =============================================================
-    # LOADING INDICATOR
+    # POPUP POSITION
+    # =============================================================
+
+    def show_find_all_peaks_popup(
+        self
+    ):
+        popup = (
+            self.find_all_peaks_popup
+        )
+
+        popup.adjustSize()
+
+        center = self.mapToGlobal(
+            self.rect().center()
+        )
+
+        x = (
+            center.x()
+            - popup.width() // 2
+        )
+
+        y = (
+            center.y()
+            - popup.height() // 2
+        )
+
+        popup.move(
+            x,
+            y,
+        )
+
+        popup.show()
+
+        popup.raise_()
+
+    # =============================================================
+    # LOADING OVERLAY
     # =============================================================
 
     def position_loading_indicator(
@@ -1039,13 +1493,11 @@ class SignalAppWidget(QWidget):
             - margin
         )
 
-        x = max(
-            margin,
-            x,
-        )
-
         self.loading_frame.move(
-            x,
+            max(
+                margin,
+                x,
+            ),
             15,
         )
 
@@ -1075,23 +1527,18 @@ class SignalAppWidget(QWidget):
             self.loading_jobs - 1,
         )
 
-        if (
-            self.loading_jobs
-            == 0
-        ):
+        if self.loading_jobs == 0:
             self.loading_frame.hide()
 
     # =============================================================
-    # SET SIGNAL
+    # SIGNAL PATH
     # =============================================================
 
     def set_signal_path(
         self,
         signal_path: Path,
     ):
-        self.signal_path = (
-            signal_path
-        )
+        self.signal_path = signal_path
 
         self.signal_analyzer.signal_path = (
             signal_path
@@ -1099,27 +1546,30 @@ class SignalAppWidget(QWidget):
 
         self.signal_analyzer.x = 0
 
-        file_name = (
-            signal_path.stem
+        # New file -> clear old full-analysis result.
+        self.analysis_running = False
+        self.analysis_progress = 0
+        self.analysis_failed = False
+
+        self.full_analysis_peak_count = (
+            None
         )
 
-        max_length = 24
+        self.find_all_peaks_button.setText(
+            "Find all peaks"
+        )
 
-        if (
-            len(file_name)
-            > max_length
-        ):
+        self.find_all_peaks_popup.close()
+
+        file_name = signal_path.stem
+
+        if len(file_name) > 24:
             display_name = (
-                file_name[
-                    :max_length
-                ]
+                file_name[:24]
                 + "..."
             )
-
         else:
-            display_name = (
-                file_name
-            )
+            display_name = file_name
 
         self.file_label.setText(
             display_name
@@ -1137,54 +1587,62 @@ class SignalAppWidget(QWidget):
             signal_path.suffix.upper()
         )
 
-        self.status_value_label.setText(
-            "Signal loaded"
-        )
-
-        self.range_value_label.setText(
-            "--:-- - --:--"
-        )
-
         self.peaks_value_label.setText(
             "0"
+        )
+
+        self.status_value_label.setText(
+            "Ready"
         )
 
         self.timeline_slider.setValue(
             0
         )
 
-        self.start_button.setEnabled(
+        is_npy = (
             signal_path.suffix.lower()
             == ".npy"
         )
 
-        self.stop_button.setEnabled(
-            False
+        self.find_all_peaks_button.setEnabled(
+            is_npy
         )
 
-        if (
-            signal_path.suffix.lower()
-            == ".npy"
-        ):
+        if is_npy:
+            total_duration = (
+                self.get_total_duration()
+            )
+
+            self.signal_window_chart.set_signal_duration(
+                total_duration
+            )
+
             self.update_timeline_slider_range()
 
             self.current_window_signal_analyzer()
 
     # =============================================================
-    # SLIDER RANGE
+    # DURATION
     # =============================================================
 
-    def update_timeline_slider_range(
+    def get_total_duration(
         self
-    ):
+    ) -> float:
         if self.signal_path is None:
-            return
+            return 0.0
 
-        total_seconds = (
+        return (
             self.signal_analyzer
             .get_duration_seconds(
                 self.signal_path
             )
+        )
+
+    def update_timeline_slider_range(
+        self
+    ):
+        total_seconds = (
+            self.get_total_duration()
         )
 
         if total_seconds <= 0:
@@ -1208,7 +1666,471 @@ class SignalAppWidget(QWidget):
         )
 
     # =============================================================
-    # SLIDER TIME BUBBLE
+    # BUFFER RANGE
+    # =============================================================
+
+    def calculate_buffer_range(
+        self,
+        visible_start: float,
+        visible_end: float,
+    ) -> tuple[float, float]:
+        total_seconds = (
+            self.get_total_duration()
+        )
+
+        visible_center = (
+            visible_start
+            + visible_end
+        ) / 2.0
+
+        buffer_width = min(
+            self.BUFFER_SECONDS,
+            total_seconds,
+        )
+
+        buffer_start = (
+            visible_center
+            - buffer_width / 2.0
+        )
+
+        buffer_end = (
+            buffer_start
+            + buffer_width
+        )
+
+        if buffer_start < 0:
+            buffer_start = 0.0
+
+            buffer_end = min(
+                total_seconds,
+                buffer_width,
+            )
+
+        if buffer_end > total_seconds:
+            buffer_end = (
+                total_seconds
+            )
+
+            buffer_start = max(
+                0.0,
+                buffer_end
+                - buffer_width,
+            )
+
+        return (
+            buffer_start,
+            buffer_end,
+        )
+
+    # =============================================================
+    # LOAD BUFFER
+    # =============================================================
+
+    def load_buffer(
+        self,
+        visible_start: float,
+        visible_end: float,
+        preserve_target: bool,
+    ):
+        if self.signal_path is None:
+            return
+
+        buffer_start, buffer_end = (
+            self.calculate_buffer_range(
+                visible_start,
+                visible_end,
+            )
+        )
+
+        if preserve_target:
+            self.signal_window_chart.preserve_visible_range(
+                visible_start,
+                visible_end,
+            )
+
+        start_sample = int(
+            buffer_start
+            * self.signal_analyzer.SAMPLE_RATE
+        )
+
+        end_sample = int(
+            buffer_end
+            * self.signal_analyzer.SAMPLE_RATE
+        )
+
+        if end_sample <= start_sample:
+            return
+
+        if not self.analysis_running:
+            self.status_value_label.setText(
+                "Loading..."
+            )
+
+        self.show_loading_indicator(
+            "Loading data..."
+        )
+
+        worker = Worker(
+            self.signal_analyzer.load_window,
+            signal_path=self.signal_path,
+            start_x=start_sample,
+            end_x=end_sample,
+            set_chart_axis_y=self.chart_set_axis_y,
+            update_chart=self.chart_update_data,
+            update_peaks=self.chart_update_peaks,
+            update_position=False,
+        )
+
+        worker.signals.error.connect(
+            self.buffer_error
+        )
+
+        worker.signals.finished.connect(
+            self._buffer_loaded
+        )
+
+        self.threadpool.start(
+            worker
+        )
+
+    @Slot()
+    def _buffer_loaded(
+        self
+    ):
+        self.signal_window_chart.buffer_request_pending = (
+            False
+        )
+
+        self.hide_loading_indicator()
+
+        if not self.analysis_running:
+            self.status_value_label.setText(
+                "Ready"
+            )
+
+        self.update_navigation_buttons()
+
+    @Slot(tuple)
+    def buffer_error(
+        self,
+        error_data,
+    ):
+        self.signal_window_chart.buffer_request_pending = (
+            False
+        )
+
+        self.hide_loading_indicator()
+
+        if not self.analysis_running:
+            self.status_value_label.setText(
+                "Error"
+            )
+
+        print(
+            "Signal loading failed:",
+            error_data,
+        )
+
+    # =============================================================
+    # PAN BUFFER
+    # =============================================================
+
+    @Slot(float, float)
+    def load_pan_buffer(
+        self,
+        visible_start: float,
+        visible_end: float,
+    ):
+        self.load_buffer(
+            visible_start,
+            visible_end,
+            preserve_target=False,
+        )
+
+    # =============================================================
+    # INITIAL WINDOW
+    # =============================================================
+
+    @Slot()
+    def current_window_signal_analyzer(
+        self
+    ):
+        if self.signal_path is None:
+            return
+
+        total_seconds = (
+            self.get_total_duration()
+        )
+
+        visible_end = min(
+            self.DEFAULT_VISIBLE_SECONDS,
+            total_seconds,
+        )
+
+        if visible_end <= 0:
+            return
+
+        self.load_buffer(
+            0.0,
+            visible_end,
+            preserve_target=True,
+        )
+
+    # =============================================================
+    # VISIBLE RANGE
+    # =============================================================
+
+    @Slot(float, float)
+    def update_visible_range(
+        self,
+        start_seconds: float,
+        end_seconds: float,
+    ):
+        start_seconds = max(
+            0.0,
+            start_seconds,
+        )
+
+        end_seconds = max(
+            0.0,
+            end_seconds,
+        )
+
+        self.range_value_label.setText(
+            f"{self.format_time(start_seconds)}"
+            f" - "
+            f"{self.format_time(end_seconds)}"
+        )
+
+        if (
+            not self.timeline_slider
+            .isSliderDown()
+        ):
+            center_seconds = (
+                start_seconds
+                + end_seconds
+            ) / 2.0
+
+            self.timeline_slider.setValue(
+                min(
+                    int(
+                        center_seconds
+                        * 1000
+                    ),
+                    self.timeline_slider.maximum(),
+                )
+            )
+
+        self.update_navigation_buttons()
+
+    # =============================================================
+    # MOVE VIEW
+    # =============================================================
+
+    def move_view_by_seconds(
+        self,
+        seconds: float,
+    ):
+        if self.signal_path is None:
+            return
+
+        axis = (
+            self.signal_window_chart.axis_x
+        )
+
+        current_min = float(
+            axis.min()
+        )
+
+        current_max = float(
+            axis.max()
+        )
+
+        visible_width = (
+            current_max
+            - current_min
+        )
+
+        if visible_width <= 0:
+            return
+
+        total_seconds = (
+            self.get_total_duration()
+        )
+
+        new_min = (
+            current_min
+            + seconds
+        )
+
+        new_max = (
+            current_max
+            + seconds
+        )
+
+        if new_min < 0:
+            new_min = 0.0
+
+            new_max = (
+                visible_width
+            )
+
+        if new_max > total_seconds:
+            new_max = total_seconds
+
+            new_min = max(
+                0.0,
+                new_max
+                - visible_width,
+            )
+
+        if (
+            abs(
+                new_min
+                - current_min
+            ) < 0.0001
+            and abs(
+                new_max
+                - current_max
+            ) < 0.0001
+        ):
+            return
+
+        self.load_buffer(
+            new_min,
+            new_max,
+            preserve_target=True,
+        )
+
+    # =============================================================
+    # KEYBOARD
+    # =============================================================
+
+    @Slot()
+    def move_view_left(
+        self
+    ):
+        self.move_view_by_seconds(
+            -5.0
+        )
+
+    @Slot()
+    def move_view_right(
+        self
+    ):
+        self.move_view_by_seconds(
+            5.0
+        )
+
+    @Slot()
+    def move_view_left_fast(
+        self
+    ):
+        self.move_view_by_seconds(
+            -20.0
+        )
+
+    @Slot()
+    def move_view_right_fast(
+        self
+    ):
+        self.move_view_by_seconds(
+            20.0
+        )
+
+    # =============================================================
+    # PREVIOUS / NEXT
+    # =============================================================
+
+    @Slot()
+    def previous_window_signal_analyzer(
+        self
+    ):
+        axis = (
+            self.signal_window_chart.axis_x
+        )
+
+        width = (
+            float(
+                axis.max()
+            )
+            - float(
+                axis.min()
+            )
+        )
+
+        if width > 0:
+            self.move_view_by_seconds(
+                -width
+            )
+
+    @Slot()
+    def next_window_signal_analyzer(
+        self
+    ):
+        axis = (
+            self.signal_window_chart.axis_x
+        )
+
+        width = (
+            float(
+                axis.max()
+            )
+            - float(
+                axis.min()
+            )
+        )
+
+        if width > 0:
+            self.move_view_by_seconds(
+                width
+            )
+
+    # =============================================================
+    # NAVIGATION
+    # =============================================================
+
+    def update_navigation_buttons(
+        self
+    ):
+        if self.signal_path is None:
+            self.previous_window_button.setEnabled(
+                False
+            )
+
+            self.next_window_button.setEnabled(
+                False
+            )
+
+            return
+
+        current_min = float(
+            self.signal_window_chart
+            .axis_x
+            .min()
+        )
+
+        current_max = float(
+            self.signal_window_chart
+            .axis_x
+            .max()
+        )
+
+        total_seconds = (
+            self.get_total_duration()
+        )
+
+        self.previous_window_button.setEnabled(
+            current_min > 0.001
+        )
+
+        self.next_window_button.setEnabled(
+            current_max
+            < total_seconds - 0.001
+        )
+
+    # =============================================================
+    # SLIDER
     # =============================================================
 
     @Slot()
@@ -1249,10 +2171,7 @@ class SignalAppWidget(QWidget):
             self.timeline_slider.maximum()
         )
 
-        if (
-            slider_maximum
-            <= slider_minimum
-        ):
+        if slider_maximum <= slider_minimum:
             return
 
         handle_width = 16
@@ -1299,8 +2218,6 @@ class SignalAppWidget(QWidget):
             - 8
         )
 
-        minimum_x = 5
-
         maximum_x = (
             self.chart_frame.width()
             - self.slider_time_label.width()
@@ -1308,7 +2225,7 @@ class SignalAppWidget(QWidget):
         )
 
         label_x = max(
-            minimum_x,
+            5,
             min(
                 label_x,
                 maximum_x,
@@ -1330,10 +2247,6 @@ class SignalAppWidget(QWidget):
 
         self.timeline_slider_released()
 
-    # =============================================================
-    # SLIDER RELEASE
-    # =============================================================
-
     @Slot()
     def timeline_slider_released(
         self
@@ -1346,13 +2259,14 @@ class SignalAppWidget(QWidget):
             / 1000.0
         )
 
-        visible_width = 20.0
+        visible_width = (
+            self.DEFAULT_VISIBLE_SECONDS
+        )
 
         start_seconds = max(
             0.0,
             center_seconds
-            - visible_width
-            / 2,
+            - visible_width / 2.0,
         )
 
         end_seconds = (
@@ -1364,13 +2278,8 @@ class SignalAppWidget(QWidget):
             self.get_total_duration()
         )
 
-        if (
-            end_seconds
-            > total_seconds
-        ):
-            end_seconds = (
-                total_seconds
-            )
+        if end_seconds > total_seconds:
+            end_seconds = total_seconds
 
             start_seconds = max(
                 0.0,
@@ -1378,447 +2287,75 @@ class SignalAppWidget(QWidget):
                 - visible_width,
             )
 
-        self.load_pan_buffer(
+        self.load_buffer(
             start_seconds,
             end_seconds,
+            preserve_target=True,
         )
 
     # =============================================================
-    # VISIBLE RANGE
+    # FIND / VIEW ALL PEAKS
     # =============================================================
 
-    @Slot(float, float)
-    def update_visible_range(
-        self,
-        start_seconds: float,
-        end_seconds: float,
+    @Slot()
+    def find_all_peaks(
+        self
     ):
-        start_seconds = max(
-            0.0,
-            start_seconds,
-        )
+        if self.signal_path is None:
+            return
 
-        end_seconds = max(
-            0.0,
-            end_seconds,
-        )
-
-        self.range_value_label.setText(
-            f"{self.format_time(start_seconds)}"
-            f" - "
-            f"{self.format_time(end_seconds)}"
-        )
+        # ---------------------------------------------------------
+        # RESULT ALREADY EXISTS
+        # ---------------------------------------------------------
 
         if (
-            not self.timeline_slider
-            .isSliderDown()
+            self.full_analysis_peak_count
+            is not None
         ):
-            center_seconds = (
-                start_seconds
-                + end_seconds
-            ) / 2
-
-            self.timeline_slider.setValue(
-                min(
-                    int(
-                        center_seconds
-                        * 1000
-                    ),
-                    self.timeline_slider.maximum(),
-                )
+            self.find_all_peaks_popup.show_result(
+                self.full_analysis_peak_count
             )
 
-        self.update_navigation_buttons()
-
-    # =============================================================
-    # TOTAL DURATION
-    # =============================================================
-
-    def get_total_duration(
-        self
-    ) -> float:
-        if self.signal_path is None:
-            return 0.0
-
-        return (
-            self.signal_analyzer
-            .get_duration_seconds(
-                self.signal_path
-            )
-        )
-
-    # =============================================================
-    # MOVE VIEW
-    # =============================================================
-
-    def move_view_by_seconds(
-        self,
-        seconds: float,
-    ):
-        if self.signal_path is None:
-            return
-
-        axis = (
-            self.signal_window_chart
-            .axis_x
-        )
-
-        current_min = float(
-            axis.min()
-        )
-
-        current_max = float(
-            axis.max()
-        )
-
-        visible_width = (
-            current_max
-            - current_min
-        )
-
-        if visible_width <= 0:
-            return
-
-        total_seconds = (
-            self.get_total_duration()
-        )
-
-        new_min = (
-            current_min
-            + seconds
-        )
-
-        new_max = (
-            current_max
-            + seconds
-        )
-
-        if new_min < 0:
-            new_min = 0.0
-            new_max = visible_width
-
-        if (
-            new_max
-            > total_seconds
-        ):
-            new_max = (
-                total_seconds
-            )
-
-            new_min = max(
-                0.0,
-                new_max
-                - visible_width,
-            )
-
-        if (
-            abs(
-                new_min
-                - current_min
-            )
-            < 0.0001
-            and abs(
-                new_max
-                - current_max
-            )
-            < 0.0001
-        ):
-            return
-
-        self.load_pan_buffer(
-            new_min,
-            new_max,
-        )
-
-    # =============================================================
-    # KEYBOARD NAVIGATION
-    # =============================================================
-
-    @Slot()
-    def move_view_left(
-        self
-    ):
-        self.move_view_by_seconds(
-            -5.0
-        )
-
-    @Slot()
-    def move_view_right(
-        self
-    ):
-        self.move_view_by_seconds(
-            5.0
-        )
-
-    @Slot()
-    def move_view_left_fast(
-        self
-    ):
-        self.move_view_by_seconds(
-            -20.0
-        )
-
-    @Slot()
-    def move_view_right_fast(
-        self
-    ):
-        self.move_view_by_seconds(
-            20.0
-        )
-
-    # =============================================================
-    # LOAD VISIBLE WINDOW
-    # =============================================================
-
-    @Slot(float, float)
-    def load_pan_buffer(
-        self,
-        visible_start: float,
-        visible_end: float,
-    ):
-        if self.signal_path is None:
-            return
-
-        visible_width = (
-            visible_end
-            - visible_start
-        )
-
-        if visible_width <= 0:
-            return
-
-        total_seconds = (
-            self.get_total_duration()
-        )
-
-        visible_start = max(
-            0.0,
-            visible_start,
-        )
-
-        visible_end = min(
-            total_seconds,
-            visible_end,
-        )
-
-        self.signal_window_chart.preserve_visible_range(
-            visible_start,
-            visible_end,
-        )
-
-        start_sample = int(
-            visible_start
-            * self.signal_analyzer.SAMPLE_RATE
-        )
-
-        end_sample = int(
-            visible_end
-            * self.signal_analyzer.SAMPLE_RATE
-        )
-
-        if (
-            end_sample
-            <= start_sample
-        ):
-            return
-
-        self.status_value_label.setText(
-            "Loading..."
-        )
-
-        self.show_loading_indicator(
-            "Loading data..."
-        )
-
-        worker = Worker(
-            self.signal_analyzer.load_window,
-            signal_path=self.signal_path,
-            start_x=start_sample,
-            end_x=end_sample,
-            set_chart_axis_y=self.chart_set_axis_y,
-            update_chart=self.chart_update_data,
-            update_peaks=self.chart_update_peaks,
-            update_position=False,
-        )
-
-        worker.signals.result.connect(
-            self.set_peak_count
-        )
-
-        worker.signals.finished.connect(
-            self._pan_buffer_loaded
-        )
-
-        self.threadpool.start(
-            worker
-        )
-
-    @Slot()
-    def _pan_buffer_loaded(
-        self
-    ):
-        self.hide_loading_indicator()
-
-        if not self.analysis_running:
-            self.status_value_label.setText(
-                "Ready"
-            )
-
-        self.update_navigation_buttons()
-
-    # =============================================================
-    # PREVIOUS WINDOW
-    # =============================================================
-
-    @Slot()
-    def previous_window_signal_analyzer(
-        self
-    ):
-        if self.signal_path is None:
-            return
-
-        axis = (
-            self.signal_window_chart
-            .axis_x
-        )
-
-        visible_width = (
-            float(
-                axis.max()
-            )
-            - float(
-                axis.min()
-            )
-        )
-
-        if visible_width <= 0:
-            return
-
-        self.move_view_by_seconds(
-            -visible_width
-        )
-
-    # =============================================================
-    # NEXT WINDOW
-    # =============================================================
-
-    @Slot()
-    def next_window_signal_analyzer(
-        self
-    ):
-        if self.signal_path is None:
-            return
-
-        axis = (
-            self.signal_window_chart
-            .axis_x
-        )
-
-        visible_width = (
-            float(
-                axis.max()
-            )
-            - float(
-                axis.min()
-            )
-        )
-
-        if visible_width <= 0:
-            return
-
-        self.move_view_by_seconds(
-            visible_width
-        )
-
-    # =============================================================
-    # NAVIGATION BUTTON STATE
-    # =============================================================
-
-    def update_navigation_buttons(
-        self
-    ):
-        if self.signal_path is None:
-            self.previous_window_button.setEnabled(
-                False
-            )
-
-            self.next_window_button.setEnabled(
-                False
-            )
+            self.show_find_all_peaks_popup()
 
             return
 
-        axis = (
-            self.signal_window_chart
-            .axis_x
-        )
-
-        current_min = float(
-            axis.min()
-        )
-
-        current_max = float(
-            axis.max()
-        )
-
-        total_seconds = (
-            self.get_total_duration()
-        )
-
-        self.previous_window_button.setEnabled(
-            current_min
-            > 0.001
-        )
-
-        self.next_window_button.setEnabled(
-            current_max
-            < total_seconds
-            - 0.001
-        )
-
-    # =============================================================
-    # START FULL ANALYSIS
-    # =============================================================
-
-    @Slot()
-    def start_signal_analyser(
-        self
-    ):
-        if self.signal_path is None:
-            self.status_value_label.setText(
-                "No signal loaded"
-            )
-
-            return
+        # ---------------------------------------------------------
+        # ANALYSIS CURRENTLY RUNNING
+        # ---------------------------------------------------------
 
         if self.analysis_running:
+            self.find_all_peaks_popup.show_running(
+                self.analysis_progress
+            )
+
+            self.show_find_all_peaks_popup()
+
             return
+
+        # ---------------------------------------------------------
+        # START NEW FULL ANALYSIS
+        # ---------------------------------------------------------
 
         self.analysis_running = True
 
-        self.analysis_result_status = (
-            None
-        )
+        self.analysis_progress = 0
 
-        self.peaks_value_label.setText(
-            "0"
+        self.analysis_failed = False
+
+        self.find_all_peaks_button.setText(
+            "Finding peaks..."
         )
 
         self.status_value_label.setText(
-            "Analyzing... 0%"
+            "Finding peaks..."
         )
 
-        self.start_button.setEnabled(
-            False
+        self.find_all_peaks_popup.show_running(
+            0
         )
 
-        self.stop_button.setEnabled(
-            True
-        )
-
-        self.show_loading_indicator(
-            "Analyzing signal..."
-        )
+        self.show_find_all_peaks_popup()
 
         worker = Worker(
             self.signal_analyzer.run_full_analysis,
@@ -1826,19 +2363,19 @@ class SignalAppWidget(QWidget):
         )
 
         worker.signals.progress.connect(
-            self.update_analysis_progress
+            self.update_full_analysis_progress
         )
 
         worker.signals.result.connect(
-            self.on_full_analysis_finished
+            self.full_analysis_result
         )
 
         worker.signals.error.connect(
-            self.analysis_error
+            self.full_analysis_error
         )
 
         worker.signals.finished.connect(
-            self.analysis_finished
+            self.full_analysis_finished
         )
 
         self.threadpool.start(
@@ -1846,37 +2383,35 @@ class SignalAppWidget(QWidget):
         )
 
     # =============================================================
-    # ANALYSIS PROGRESS
+    # FULL ANALYSIS PROGRESS
     # =============================================================
 
     @Slot(int)
-    def update_analysis_progress(
+    def update_full_analysis_progress(
         self,
         progress: int,
     ):
         if not self.analysis_running:
             return
 
-        progress = max(
+        self.analysis_progress = max(
             0,
             min(
                 100,
-                int(
-                    progress
-                ),
+                int(progress),
             ),
         )
 
-        self.status_value_label.setText(
-            f"Analyzing... {progress}%"
+        self.find_all_peaks_popup.set_progress(
+            self.analysis_progress
         )
 
     # =============================================================
-    # ANALYSIS RESULT
+    # FULL ANALYSIS RESULT
     # =============================================================
 
     @Slot(object)
-    def on_full_analysis_finished(
+    def full_analysis_result(
         self,
         results,
     ):
@@ -1884,70 +2419,72 @@ class SignalAppWidget(QWidget):
             results,
             dict,
         ):
-            self.analysis_result_status = (
-                "Analysis error"
-            )
+            self.analysis_failed = True
 
-            self.status_value_label.setText(
-                "Analysis error"
+            self.find_all_peaks_popup.show_error(
+                "Invalid analysis result"
             )
 
             return
-
-        total_peaks = results.get(
-            "total_peaks",
-            0,
-        )
 
         status = results.get(
             "status",
             "Analysis completed",
         )
 
-        self.set_peak_count(
+        if status == "Analysis stopped":
+            self.analysis_failed = True
+
+            self.find_all_peaks_popup.show_error(
+                "Analysis stopped"
+            )
+
+            return
+
+        total_peaks = int(
+            results.get(
+                "total_peaks",
+                0,
+            )
+        )
+
+        self.full_analysis_peak_count = (
             total_peaks
         )
 
-        self.analysis_result_status = (
-            status
+        self.find_all_peaks_button.setText(
+            "View all peaks"
         )
 
-        if (
-            status
-            == "Analysis completed"
-        ):
-            self.status_value_label.setText(
-                "Completed"
-            )
-
-        elif (
-            status
-            == "Analysis stopped"
-        ):
-            self.status_value_label.setText(
-                "Stopped"
-            )
-
-        else:
-            self.status_value_label.setText(
-                status
-            )
+        self.find_all_peaks_popup.show_result(
+            total_peaks
+        )
 
     # =============================================================
-    # ANALYSIS ERROR
+    # FULL ANALYSIS ERROR
     # =============================================================
 
     @Slot(tuple)
-    def analysis_error(
+    def full_analysis_error(
         self,
         error_data,
     ):
-        self.analysis_result_status = (
-            "Analysis error"
+        self.analysis_failed = True
+
+        self.full_analysis_peak_count = (
+            None
+        )
+
+        self.find_all_peaks_button.setText(
+            "Find all peaks"
         )
 
         self.status_value_label.setText(
-            "Analysis error"
+            "Error"
+        )
+
+        self.find_all_peaks_popup.show_error(
+            "Analysis failed"
         )
 
         print(
@@ -1956,144 +2493,52 @@ class SignalAppWidget(QWidget):
         )
 
     # =============================================================
-    # STOP
+    # FULL ANALYSIS FINISHED
     # =============================================================
 
     @Slot()
-    def stop_signal_analyser(
-        self
-    ):
-        self.signal_analyzer.stop()
-
-        if self.analysis_running:
-            self.status_value_label.setText(
-                "Stopping..."
-            )
-
-        else:
-            self.status_value_label.setText(
-                "Stopped"
-            )
-
-    # =============================================================
-    # INITIAL WINDOW
-    # =============================================================
-
-    @Slot()
-    def current_window_signal_analyzer(
-        self
-    ):
-        if self.signal_path is None:
-            return
-
-        total_seconds = (
-            self.get_total_duration()
-        )
-
-        visible_end = min(
-            20.0,
-            total_seconds,
-        )
-
-        if visible_end <= 0:
-            return
-
-        self.signal_window_chart.preserve_visible_range(
-            0.0,
-            visible_end,
-        )
-
-        start_sample = 0
-
-        end_sample = int(
-            visible_end
-            * self.signal_analyzer.SAMPLE_RATE
-        )
-
-        self.status_value_label.setText(
-            "Loading..."
-        )
-
-        self.show_loading_indicator(
-            "Loading data..."
-        )
-
-        worker = Worker(
-            self.signal_analyzer.load_window,
-            signal_path=self.signal_path,
-            start_x=start_sample,
-            end_x=end_sample,
-            set_chart_axis_y=self.chart_set_axis_y,
-            update_chart=self.chart_update_data,
-            update_peaks=self.chart_update_peaks,
-            update_position=False,
-        )
-
-        worker.signals.result.connect(
-            self.set_peak_count
-        )
-
-        worker.signals.finished.connect(
-            self._updated_window_signal_analyzer
-        )
-
-        self.threadpool.start(
-            worker
-        )
-
-    # =============================================================
-    # WINDOW FINISHED
-    # =============================================================
-
-    @Slot()
-    def _updated_window_signal_analyzer(
-        self
-    ):
-        self.hide_loading_indicator()
-
-        if not self.analysis_running:
-            self.status_value_label.setText(
-                "Ready"
-            )
-
-        self.update_navigation_buttons()
-
-    # =============================================================
-    # ANALYSIS FINISHED
-    # =============================================================
-
-    @Slot()
-    def analysis_finished(
+    def full_analysis_finished(
         self
     ):
         self.analysis_running = False
 
-        self.hide_loading_indicator()
+        if self.analysis_failed:
+            self.find_all_peaks_button.setText(
+                "Find all peaks"
+            )
 
-        self.start_button.setEnabled(
-            self.signal_path is not None
-            and self.signal_path.suffix.lower()
-            == ".npy"
-        )
+            return
 
-        self.stop_button.setEnabled(
-            False
+        self.analysis_progress = 100
+
+        self.status_value_label.setText(
+            "Ready"
         )
 
         if (
-            self.analysis_result_status
-            is None
+            self.full_analysis_peak_count
+            is not None
         ):
-            self.status_value_label.setText(
-                "Finished"
+            self.find_all_peaks_button.setText(
+                "View all peaks"
             )
 
-        self.update_navigation_buttons()
-
     # =============================================================
-    # PEAK COUNT
+    # STOP ANALYSIS
     # =============================================================
 
+    def stop_signal_analyser(
+        self
+    ):
+        # No visible Stop button.
+        # MainWindow can still stop processing when closing the app.
+        self.signal_analyzer.stop()
+
+    # =============================================================
+    # VISIBLE PEAK COUNT
+    # =============================================================
+
+    @Slot(int)
     @Slot(object)
     def set_peak_count(
         self,
@@ -2104,9 +2549,7 @@ class SignalAppWidget(QWidget):
 
         self.peaks_value_label.setText(
             str(
-                int(
-                    peak_count
-                )
+                int(peak_count)
             )
         )
 
@@ -2120,14 +2563,11 @@ class SignalAppWidget(QWidget):
     ) -> str:
         seconds = max(
             0,
-            int(
-                seconds
-            ),
+            int(seconds),
         )
 
         hours = (
-            seconds
-            // 3600
+            seconds // 3600
         )
 
         minutes = (
