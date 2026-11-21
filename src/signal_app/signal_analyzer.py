@@ -32,6 +32,12 @@ class SignalAnalyzer:
         # Maximum number of points sent to the chart.
         self.max_chart_points = 300_000
 
+        # Cache peak times for fixed 60-second analysis windows.
+        # This does not change peak detection; it only avoids
+        # analyzing the same signal window repeatedly.
+        self._peak_window_cache: dict[int, np.ndarray] = {}
+        self._peak_window_cache_path: Path | None = None
+
     # =============================================================
     # MEMMAP
     # =============================================================
@@ -278,13 +284,43 @@ class SignalAnalyzer:
             // self.max_chart_points,
         )
 
-        sample_indices = (
-            np.arange(
-                start_x,
-                end_x,
-                step,
-                dtype=np.int64,
+        # Base downsample indices are local to y_array.
+        display_indices = np.arange(
+            0,
+            sample_count,
+            step,
+            dtype=np.int64,
+        )
+
+        # Always keep detected peak samples in the displayed line.
+        # Also keep one sample on both sides of each peak so the
+        # blue signal visibly connects to the red peak marker.
+        if peaks.size > 0:
+            peak_display_indices = np.concatenate(
+                (
+                    peaks.astype(np.int64) - 1,
+                    peaks.astype(np.int64),
+                    peaks.astype(np.int64) + 1,
+                )
             )
+
+            peak_display_indices = peak_display_indices[
+                (peak_display_indices >= 0)
+                & (peak_display_indices < sample_count)
+            ]
+
+            display_indices = np.unique(
+                np.concatenate(
+                    (
+                        display_indices,
+                        peak_display_indices,
+                    )
+                )
+            )
+
+        sample_indices = (
+            start_x
+            + display_indices
         )
 
         x_array = (
@@ -297,7 +333,7 @@ class SignalAnalyzer:
 
         display_y = (
             y_array[
-                ::step
+                display_indices
             ]
             .astype(
                 np.float64,
@@ -402,6 +438,245 @@ class SignalAnalyzer:
         return peak_count
 
     # =============================================================
+    # COUNT PEAKS UNTIL TIME
+    # =============================================================
+
+    def _ensure_peak_cache_for_path(
+        self,
+        signal_path: Path,
+    ):
+        if self._peak_window_cache_path != signal_path:
+            self._peak_window_cache.clear()
+            self._peak_window_cache_path = signal_path
+
+    def _get_peak_times_for_window(
+        self,
+        signal: np.memmap,
+        window_index: int,
+    ) -> np.ndarray:
+        cached = self._peak_window_cache.get(window_index)
+
+        if cached is not None:
+            return cached
+
+        start_x = window_index * self.window_size
+        end_x = min(
+            start_x + self.window_size,
+            signal.shape[0],
+        )
+
+        if end_x <= start_x:
+            peak_times = np.array([], dtype=np.float64)
+            self._peak_window_cache[window_index] = peak_times
+            return peak_times
+
+        y_array = (
+            signal[start_x:end_x, 1]
+            .astype(np.float64, copy=True)
+        )
+
+        y_array = np.nan_to_num(
+            y_array,
+            nan=0.0,
+        )
+
+        # Existing processing chain stays unchanged.
+        y_array = SignalProcessor.remove_baseline(
+            y_array,
+            window_size=50000,
+        )
+
+        y_array = SignalProcessor.smooth_signal(
+            y_array,
+            window_length=51,
+            polyorder=3,
+        )
+
+        y_array = np.maximum(
+            y_array,
+            0.0,
+        )
+
+        peaks, _ = SignalProcessor.detect_peaks(
+            y_array,
+            height=100.0,
+            prominence=50.0,
+        )
+
+        peak_times = (
+            (start_x + peaks.astype(np.int64))
+            .astype(np.float64)
+            / self.SAMPLE_RATE
+        )
+
+        peak_times = peak_times.astype(
+            np.float64,
+            copy=True,
+        )
+
+        self._peak_window_cache[window_index] = peak_times
+
+        return peak_times
+
+    def get_cached_peak_count_until(
+        self,
+        signal_path: Path,
+        end_seconds: float,
+    ) -> int | None:
+        if self._peak_window_cache_path != signal_path:
+            return None
+
+        requested_end = max(
+            0.0,
+            float(end_seconds),
+        )
+
+        end_sample = int(
+            requested_end * self.SAMPLE_RATE
+        )
+
+        if end_sample <= 0:
+            return 0
+
+        last_window_index = (
+            end_sample - 1
+        ) // self.window_size
+
+        total_peaks = 0
+
+        for window_index in range(
+            last_window_index + 1
+        ):
+            peak_times = self._peak_window_cache.get(
+                window_index
+            )
+
+            if peak_times is None:
+                return None
+
+            if window_index < last_window_index:
+                total_peaks += int(peak_times.size)
+            else:
+                total_peaks += int(
+                    np.searchsorted(
+                        peak_times,
+                        requested_end,
+                        side="right",
+                    )
+                )
+
+        return total_peaks
+
+    def get_cached_peak_times(
+        self,
+        signal_path: Path,
+    ) -> np.ndarray:
+        """
+        Return all peak times currently available in the fixed-window
+        cache for this signal. This does not run peak detection.
+        """
+        if self._peak_window_cache_path != signal_path:
+            return np.array([], dtype=np.float64)
+
+        if not self._peak_window_cache:
+            return np.array([], dtype=np.float64)
+
+        cached_arrays = [
+            self._peak_window_cache[index]
+            for index in sorted(self._peak_window_cache)
+            if self._peak_window_cache[index].size > 0
+        ]
+
+        if not cached_arrays:
+            return np.array([], dtype=np.float64)
+
+        return np.concatenate(cached_arrays).astype(
+            np.float64,
+            copy=True,
+        )
+
+    def count_peaks_until(
+        self,
+        signal_path: Path,
+        end_seconds: float,
+        progress_callback=None,
+    ) -> dict:
+        """
+        Count all peaks from signal start to end_seconds.
+
+        Peak detection is unchanged. Fixed 60-second windows are
+        cached so moving around the graph does not repeatedly run
+        the same analysis.
+        """
+
+        self.signal_path = signal_path
+        self._ensure_peak_cache_for_path(signal_path)
+
+        signal = self._get_memmap_signal()
+
+        if signal is None:
+            return {
+                "peak_count": 0,
+                "end_seconds": float(end_seconds),
+            }
+
+        requested_end = max(
+            0.0,
+            float(end_seconds),
+        )
+
+        end_sample = min(
+            signal.shape[0],
+            int(requested_end * self.SAMPLE_RATE),
+        )
+
+        if end_sample <= 0:
+            return {
+                "peak_count": 0,
+                "end_seconds": requested_end,
+            }
+
+        last_window_index = (
+            end_sample - 1
+        ) // self.window_size
+
+        total_windows = last_window_index + 1
+        total_peaks = 0
+
+        for window_index in range(total_windows):
+            peak_times = self._get_peak_times_for_window(
+                signal,
+                window_index,
+            )
+
+            if window_index < last_window_index:
+                total_peaks += int(peak_times.size)
+            else:
+                total_peaks += int(
+                    np.searchsorted(
+                        peak_times,
+                        requested_end,
+                        side="right",
+                    )
+                )
+
+            if progress_callback is not None:
+                progress_callback.emit(
+                    min(
+                        100,
+                        int(
+                            ((window_index + 1) / total_windows)
+                            * 100
+                        ),
+                    )
+                )
+
+        return {
+            "peak_count": int(total_peaks),
+            "end_seconds": requested_end,
+        }
+
+    # =============================================================
     # CURRENT WINDOW
     # =============================================================
 
@@ -414,6 +689,13 @@ class SignalAnalyzer:
         progress_callback=None,
     ):
         self.signal_path = (
+            signal_path
+        )
+
+        # Use the same fixed-window cache as cumulative peak counting.
+        # This lets the UI update the Peak overview progressively while
+        # the full-file analysis is still running.
+        self._ensure_peak_cache_for_path(
             signal_path
         )
 
@@ -549,6 +831,12 @@ class SignalAnalyzer:
             signal_path
         )
 
+        # Make sure the progressive full-file analysis writes into
+        # the cache belonging to this exact signal file.
+        self._ensure_peak_cache_for_path(
+            signal_path
+        )
+
         signal = (
             self._get_memmap_signal()
         )
@@ -556,6 +844,10 @@ class SignalAnalyzer:
         if signal is None:
             return {
                 "total_peaks": 0,
+                "peak_times": np.array(
+                    [],
+                    dtype=np.float64,
+                ),
                 "status": "Error: File not loaded",
                 "total_windows": 0,
             }
@@ -567,6 +859,11 @@ class SignalAnalyzer:
         )
 
         total_peaks = 0
+
+        # Keep the time of every peak found by the existing
+        # SignalProcessor algorithm. This does not change peak
+        # detection; it only stores the already detected peaks.
+        all_peak_times = []
 
         window_step = (
             self.window_size
@@ -643,6 +940,39 @@ class SignalAnalyzer:
                 )
             )
 
+            # Convert the peak sample indices returned by the existing
+            # detector into absolute times in seconds.
+            peak_times = (
+                (
+                    current_start
+                    + peaks.astype(
+                        np.int64
+                    )
+                )
+                .astype(
+                    np.float64
+                )
+                / self.SAMPLE_RATE
+            )
+
+            all_peak_times.extend(
+                peak_times.tolist()
+            )
+
+            # Store this completed 60-second window in the cache.
+            # Peak detection itself is unchanged.
+            window_index = (
+                current_start
+                // window_step
+            )
+
+            self._peak_window_cache[
+                window_index
+            ] = peak_times.astype(
+                np.float64,
+                copy=True,
+            )
+
             total_peaks += (
                 len(peaks)
             )
@@ -681,6 +1011,10 @@ class SignalAnalyzer:
         if stopped:
             return {
                 "total_peaks": total_peaks,
+                "peak_times": np.asarray(
+                    all_peak_times,
+                    dtype=np.float64,
+                ),
                 "status": "Analysis stopped",
                 "total_windows": window_count,
             }
@@ -695,6 +1029,10 @@ class SignalAnalyzer:
 
         return {
             "total_peaks": total_peaks,
+            "peak_times": np.asarray(
+                all_peak_times,
+                dtype=np.float64,
+            ),
             "status": "Analysis completed",
             "total_windows": window_count,
         }
