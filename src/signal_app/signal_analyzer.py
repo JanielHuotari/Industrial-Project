@@ -438,6 +438,225 @@ class SignalAnalyzer:
         return peak_count
 
     # =============================================================
+    # FAST DISPLAY WINDOW FOR LARGE VIEWS
+    # =============================================================
+
+    def load_display_window_fast(
+        self,
+        signal_path: Path,
+        start_x: int,
+        end_x: int,
+        set_chart_axis_y=None,
+        update_chart=None,
+        update_peaks=None,
+        progress_callback=None,
+        update_position: bool = False,
+    ):
+        """
+        Lightweight display path for large time ranges.
+
+        This method does NOT replace or modify peak detection. Peak
+        locations come only from the existing 60-second analysis cache.
+        The blue line is a display approximation built from a limited
+        number of memmap samples so a 30-minute view does not process
+        tens of millions of samples through the full analysis chain.
+        """
+
+        self.signal_path = signal_path
+        self._ensure_peak_cache_for_path(signal_path)
+
+        signal = self._get_memmap_signal()
+
+        if signal is None:
+            return 0
+
+        total_samples = signal.shape[0]
+        start_x = max(0, int(start_x))
+        end_x = min(total_samples, int(end_x))
+
+        if end_x <= start_x:
+            return 0
+
+        if update_position:
+            self.x = start_x
+
+        self.max_x = total_samples
+        sample_count = end_x - start_x
+
+        # Keep the wide view intentionally lighter than the normal
+        # chart path. 120k points is enough for a desktop overview and
+        # keeps QtCharts responsive during navigation.
+        target_points = min(120_000, sample_count)
+
+        if target_points <= 1:
+            base_indices = np.array([start_x], dtype=np.int64)
+        else:
+            base_indices = np.linspace(
+                start_x,
+                end_x - 1,
+                num=target_points,
+                dtype=np.int64,
+            )
+            base_indices = np.unique(base_indices)
+
+        base_y = signal[base_indices, 1].astype(
+            np.float64,
+            copy=True,
+        )
+        base_y = np.nan_to_num(base_y, nan=0.0)
+
+        base_x = (
+            base_indices.astype(np.float64)
+            / self.SAMPLE_RATE
+        )
+
+        # Approximate the same one-second baseline timescale used by
+        # the full-resolution processing chain, but on display samples.
+        span_seconds = max(
+            1.0 / self.SAMPLE_RATE,
+            (end_x - start_x) / self.SAMPLE_RATE,
+        )
+        display_rate = max(
+            1.0,
+            len(base_indices) / span_seconds,
+        )
+        baseline_window = max(
+            3,
+            int(round(display_rate)),
+        )
+        baseline_window = min(
+            baseline_window,
+            len(base_y),
+        )
+
+        if baseline_window > 1:
+            baseline = (
+                SignalProcessor.remove_baseline(
+                    base_y,
+                    window_size=baseline_window,
+                )
+            )
+            display_y_base = np.maximum(
+                baseline,
+                0.0,
+            )
+            # Reconstruct the estimated baseline itself so exact cached
+            # peak sample positions can be inserted into the blue line.
+            estimated_baseline = base_y - baseline
+        else:
+            display_y_base = np.maximum(base_y, 0.0)
+            estimated_baseline = np.zeros_like(base_y)
+
+        cached_peak_times = self.get_cached_peak_times(signal_path)
+        peak_mask = (
+            (cached_peak_times >= start_x / self.SAMPLE_RATE)
+            & (cached_peak_times <= end_x / self.SAMPLE_RATE)
+        )
+        peak_x = cached_peak_times[peak_mask].astype(
+            np.float64,
+            copy=True,
+        )
+
+        if peak_x.size > 0:
+            peak_sample_indices = np.rint(
+                peak_x * self.SAMPLE_RATE
+            ).astype(np.int64)
+            peak_sample_indices = np.clip(
+                peak_sample_indices,
+                start_x,
+                end_x - 1,
+            )
+
+            # Include one neighboring sample on each side so the red
+            # marker remains visibly connected to the blue line.
+            extra_indices = np.concatenate(
+                (
+                    peak_sample_indices - 1,
+                    peak_sample_indices,
+                    peak_sample_indices + 1,
+                )
+            )
+            extra_indices = extra_indices[
+                (extra_indices >= start_x)
+                & (extra_indices < end_x)
+            ]
+
+            all_indices = np.unique(
+                np.concatenate(
+                    (base_indices, extra_indices)
+                )
+            )
+            all_x = (
+                all_indices.astype(np.float64)
+                / self.SAMPLE_RATE
+            )
+            all_raw_y = signal[all_indices, 1].astype(
+                np.float64,
+                copy=True,
+            )
+            all_raw_y = np.nan_to_num(all_raw_y, nan=0.0)
+
+            baseline_at_all = np.interp(
+                all_x,
+                base_x,
+                estimated_baseline,
+            )
+            display_y = np.maximum(
+                all_raw_y - baseline_at_all,
+                0.0,
+            )
+            x_array = all_x
+
+            peak_y = np.interp(
+                peak_x,
+                x_array,
+                display_y,
+            )
+        else:
+            x_array = base_x
+            display_y = display_y_base
+            peak_y = np.array([], dtype=np.float64)
+
+        valid = np.isfinite(display_y)
+
+        if np.any(valid):
+            current_min = float(np.min(display_y[valid]))
+            current_max = float(np.max(display_y[valid]))
+            self.y_min = current_min
+            self.y_max = current_max
+
+            if set_chart_axis_y is not None:
+                set_chart_axis_y.emit(
+                    current_min,
+                    current_max,
+                )
+
+        if update_chart is not None:
+            update_chart.emit(
+                x_array.astype(np.float64, copy=True),
+                display_y.astype(np.float64, copy=True),
+            )
+
+        if update_peaks is not None:
+            update_peaks.emit(
+                peak_x,
+                peak_y.astype(np.float64, copy=True),
+            )
+
+        if progress_callback is not None:
+            progress_callback.emit(100)
+
+        logger.debug(
+            "Fast display window %s-%s: %s display points, %s cached peaks",
+            start_x,
+            end_x,
+            len(x_array),
+            len(peak_x),
+        )
+
+        return int(len(peak_x))
+
+    # =============================================================
     # COUNT PEAKS UNTIL TIME
     # =============================================================
 

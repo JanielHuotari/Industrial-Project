@@ -11,6 +11,7 @@ from PySide6.QtCore import (
 )
 
 from PySide6.QtGui import (
+    QIntValidator,
     QKeySequence,
     QShortcut,
 )
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QProgressBar,
     QPushButton,
     QSizePolicy,
@@ -101,6 +103,223 @@ class ArrowComboBox(QComboBox):
         )
 
         self.arrow_label.raise_()
+
+
+
+
+# ================================================================
+# CUSTOM VIEW RANGE DIALOG
+# ================================================================
+
+class CustomViewRangeDialog(QDialog):
+    MIN_MINUTES = 1
+    MAX_MINUTES = 30
+
+    def __init__(
+        self,
+        default_minutes: int = 1,
+        parent=None,
+    ):
+        super().__init__(parent)
+
+        self.setWindowTitle("Custom view range")
+        self.setModal(True)
+        self.setFixedWidth(350)
+
+        self.setStyleSheet(
+            """
+            QDialog {
+                background-color: #F2F2F2;
+            }
+
+            QLabel {
+                color: #17363D;
+                background: transparent;
+            }
+
+            QLineEdit {
+                background-color: white;
+                color: #17363D;
+                border: 1px solid #BFDDE0;
+                border-radius: 8px;
+                padding: 8px 10px;
+                font-size: 14px;
+                min-height: 24px;
+            }
+
+            QLineEdit:focus {
+                border: 2px solid #34949B;
+            }
+
+            QPushButton {
+                min-height: 36px;
+                border-radius: 8px;
+                padding: 0 16px;
+                font-weight: bold;
+            }
+
+            QPushButton#cancelButton {
+                background-color: white;
+                color: #07576D;
+                border: 1px solid #BFDDE0;
+            }
+
+            QPushButton#cancelButton:hover {
+                background-color: #E7F2F3;
+            }
+
+            QPushButton#okButton {
+                background-color: #07576D;
+                color: white;
+                border: none;
+            }
+
+            QPushButton#okButton:hover {
+                background-color: #0A6F79;
+            }
+
+            QPushButton#okButton:disabled {
+                background-color: #AFC7CC;
+                color: #EEF4F5;
+            }
+            """
+        )
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(14)
+
+        title = QLabel("Set custom view range")
+        title.setStyleSheet(
+            """
+            QLabel {
+                color: #07576D;
+                font-size: 18px;
+                font-weight: bold;
+            }
+            """
+        )
+        layout.addWidget(title)
+
+        description = QLabel(
+            "Choose how many minutes of the signal are shown at once."
+        )
+        description.setWordWrap(True)
+        description.setStyleSheet(
+            """
+            QLabel {
+                color: #5A6B70;
+                font-size: 12px;
+            }
+            """
+        )
+        layout.addWidget(description)
+
+        minutes_label = QLabel("Minutes")
+        minutes_label.setStyleSheet(
+            """
+            QLabel {
+                color: #17363D;
+                font-size: 12px;
+                font-weight: bold;
+            }
+            """
+        )
+        layout.addWidget(minutes_label)
+
+        input_layout = QHBoxLayout()
+        input_layout.setSpacing(8)
+
+        self.minutes_input = QLineEdit()
+        self.minutes_input.setValidator(
+            QIntValidator(
+                self.MIN_MINUTES,
+                self.MAX_MINUTES,
+                self,
+            )
+        )
+        self.minutes_input.setText(
+            str(
+                max(
+                    self.MIN_MINUTES,
+                    min(
+                        self.MAX_MINUTES,
+                        int(default_minutes),
+                    ),
+                )
+            )
+        )
+        self.minutes_input.selectAll()
+        self.minutes_input.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+
+        unit_label = QLabel("min")
+        unit_label.setStyleSheet(
+            """
+            QLabel {
+                color: #5A6B70;
+                font-size: 13px;
+            }
+            """
+        )
+
+        input_layout.addWidget(self.minutes_input, stretch=1)
+        input_layout.addWidget(unit_label)
+        layout.addLayout(input_layout)
+
+        hint = QLabel(
+            f"Allowed range: {self.MIN_MINUTES}–{self.MAX_MINUTES} minutes"
+        )
+        hint.setStyleSheet(
+            """
+            QLabel {
+                color: #6F7F83;
+                font-size: 11px;
+            }
+            """
+        )
+        layout.addWidget(hint)
+
+        buttons_layout = QHBoxLayout()
+        buttons_layout.setSpacing(10)
+        buttons_layout.addStretch()
+
+        cancel_button = QPushButton("Cancel")
+        cancel_button.setObjectName("cancelButton")
+        cancel_button.clicked.connect(self.reject)
+
+        self.ok_button = QPushButton("Apply")
+        self.ok_button.setObjectName("okButton")
+        self.ok_button.setDefault(True)
+        self.ok_button.clicked.connect(self.accept_if_valid)
+
+        self.minutes_input.textChanged.connect(
+            self.update_apply_state
+        )
+        self.minutes_input.returnPressed.connect(
+            self.accept_if_valid
+        )
+
+        buttons_layout.addWidget(cancel_button)
+        buttons_layout.addWidget(self.ok_button)
+        layout.addLayout(buttons_layout)
+
+        self.update_apply_state()
+
+    def update_apply_state(self):
+        self.ok_button.setEnabled(
+            self.minutes_input.hasAcceptableInput()
+        )
+
+    def accept_if_valid(self):
+        if not self.minutes_input.hasAcceptableInput():
+            self.minutes_input.setFocus()
+            self.minutes_input.selectAll()
+            return
+
+        self.accept()
+
+    def minutes(self) -> int:
+        return int(self.minutes_input.text())
 
 
 # ================================================================
@@ -608,6 +827,25 @@ class SignalAppWidget(QWidget):
             self.update_peak_loading_spinner
         )
 
+        # Debounced refresh for wide/fast display views. The full-file
+        # peak analysis may discover peaks after the user has already
+        # navigated to that area. Refresh only when the visible wide
+        # view actually gains new cached peaks.
+        self.fast_peak_refresh_timer = QTimer(
+            self
+        )
+        self.fast_peak_refresh_timer.setSingleShot(
+            True
+        )
+        self.fast_peak_refresh_timer.setInterval(
+            250
+        )
+        self.fast_peak_refresh_timer.timeout.connect(
+            self.refresh_visible_fast_view_peaks
+        )
+        self.fast_peak_refresh_running = False
+        self.fast_peak_refresh_last_count = -1
+
         self.analysis_failed = False
 
         # ---------------------------------------------------------
@@ -805,8 +1043,23 @@ class SignalAppWidget(QWidget):
             600.0,
         )
 
+        # Keep exactly one custom item in the list. Its text is
+        # updated after a custom range is chosen; no extra rows are added.
+        self.view_range_combo.addItem(
+            "Custom...",
+            "custom",
+        )
+
+        self.custom_view_range_index = (
+            self.view_range_combo.count() - 1
+        )
+        self.custom_view_range_seconds = 60.0
+        # Keep 1 minute as the default view even though 30 s is
+        # listed first in chronological order.
+        self.last_view_range_index = 1
+
         self.view_range_combo.setCurrentIndex(
-            0
+            1
         )
 
         self.view_range_combo.setMinimumHeight(
@@ -1485,7 +1738,7 @@ class SignalAppWidget(QWidget):
             self.next_window_signal_analyzer
         )
 
-        self.view_range_combo.currentIndexChanged.connect(
+        self.view_range_combo.activated.connect(
             self.change_view_range
         )
 
@@ -1679,76 +1932,136 @@ class SignalAppWidget(QWidget):
             self.view_range_combo.currentData()
         )
 
-        if value is None:
-            return self.DEFAULT_VISIBLE_SECONDS
+        if isinstance(
+            value,
+            (int, float),
+        ):
+            return float(value)
 
-        return float(
-            value
-        )
+        if (
+            self.view_range_combo.currentIndex()
+            == self.custom_view_range_index
+        ):
+            return float(self.custom_view_range_seconds)
+
+        return self.DEFAULT_VISIBLE_SECONDS
 
     @Slot(int)
     def change_view_range(
         self,
         index: int,
     ):
+        if index < 0:
+            return
+
+        selected_value = (
+            self.view_range_combo.itemData(index)
+        )
+
+        # Custom... opens its own dialog. Restore the previous real
+        # selection immediately so the combo popup can close cleanly
+        # before the modal dialog is opened (important on macOS).
+        if selected_value == "custom":
+            previous_index = self.last_view_range_index
+
+            self.view_range_combo.blockSignals(True)
+            self.view_range_combo.setCurrentIndex(previous_index)
+            self.view_range_combo.blockSignals(False)
+
+            QTimer.singleShot(
+                0,
+                self.open_custom_view_range_dialog,
+            )
+            return
+
+        if not isinstance(selected_value, (int, float)):
+            return
+
+        self.last_view_range_index = index
+        self.apply_view_range(float(selected_value))
+
+    def open_custom_view_range_dialog(self):
+        default_minutes = max(
+            CustomViewRangeDialog.MIN_MINUTES,
+            min(
+                CustomViewRangeDialog.MAX_MINUTES,
+                int(round(self.custom_view_range_seconds / 60.0)),
+            ),
+        )
+
+        dialog = CustomViewRangeDialog(
+            default_minutes=default_minutes,
+            parent=self,
+        )
+
+        if dialog.exec() != QDialog.Accepted:
+            return
+
+        minutes = dialog.minutes()
+        custom_seconds = float(minutes * 60)
+        self.custom_view_range_seconds = custom_seconds
+
+        # Reuse the same Custom item every time. This prevents the
+        # dropdown from filling with old custom values.
+        self.view_range_combo.setItemText(
+            self.custom_view_range_index,
+            f"Custom: {minutes} min",
+        )
+
+        self.view_range_combo.blockSignals(True)
+        self.view_range_combo.setCurrentIndex(
+            self.custom_view_range_index
+        )
+        self.view_range_combo.blockSignals(False)
+
+        self.last_view_range_index = (
+            self.custom_view_range_index
+        )
+
+        # QComboBox keeps keyboard focus after the custom dialog on
+        # macOS. Clear it so Left/Right shortcuts control the chart
+        # instead of trying to change the combo-box selection.
+        self.view_range_combo.clearFocus()
+
+        self.apply_view_range(custom_seconds)
+
+        QTimer.singleShot(
+            0,
+            self.signal_window_chart.chart_view.setFocus,
+        )
+
+    def apply_view_range(
+        self,
+        visible_seconds: float,
+    ):
         if self.signal_path is None:
             return
 
-        visible_seconds = (
-            self.view_range_combo.itemData(
-                index
-            )
-        )
-
-        if visible_seconds is None:
-            return
-
-        visible_seconds = float(
-            visible_seconds
-        )
-
-        total_seconds = (
-            self.get_total_duration()
-        )
+        total_seconds = self.get_total_duration()
 
         if total_seconds <= 0:
             return
 
+        # Never request more time than the recording actually contains.
         visible_seconds = min(
-            visible_seconds,
+            max(1.0, float(visible_seconds)),
             total_seconds,
         )
 
-        axis = (
-            self.signal_window_chart.axis_x
-        )
-
-        current_min = float(
-            axis.min()
-        )
-
-        current_max = float(
-            axis.max()
-        )
-
-        current_center = (
-            current_min
-            + current_max
-        ) / 2.0
+        axis = self.signal_window_chart.axis_x
+        current_min = float(axis.min())
+        current_max = float(axis.max())
+        current_center = (current_min + current_max) / 2.0
 
         start_seconds = (
-            current_center
-            - visible_seconds / 2.0
+            current_center - visible_seconds / 2.0
         )
-
         end_seconds = (
-            current_center
-            + visible_seconds / 2.0
+            current_center + visible_seconds / 2.0
         )
 
         if start_seconds < 0:
             start_seconds = 0.0
-
             end_seconds = min(
                 total_seconds,
                 visible_seconds,
@@ -1756,11 +2069,9 @@ class SignalAppWidget(QWidget):
 
         if end_seconds > total_seconds:
             end_seconds = total_seconds
-
             start_seconds = max(
                 0.0,
-                end_seconds
-                - visible_seconds,
+                end_seconds - visible_seconds,
             )
 
         self.load_buffer(
@@ -1895,14 +2206,18 @@ class SignalAppWidget(QWidget):
         self.cumulative_count_running = False
         self.pending_cumulative_end_seconds = None
         self.stop_peak_loading_spinner()
+        self.fast_peak_refresh_timer.stop()
+        self.fast_peak_refresh_running = False
+        self.fast_peak_refresh_last_count = -1
 
         self.view_range_combo.blockSignals(
             True
         )
 
         self.view_range_combo.setCurrentIndex(
-            0
+            1
         )
+        self.last_view_range_index = 1
 
         self.view_range_combo.blockSignals(
             False
@@ -2050,11 +2365,16 @@ class SignalAppWidget(QWidget):
             - visible_start,
         )
 
+        # Load only a small margin around the visible range.
+        # The previous 3x buffer made even a 2-minute view process
+        # 6 minutes of 50 kHz data, which made the UI appear stuck.
+        buffer_margin = min(
+            30.0,
+            max(5.0, visible_seconds * 0.10),
+        )
+
         buffer_width = min(
-            max(
-                60.0,
-                visible_seconds * 3.0,
-            ),
+            visible_seconds + 2.0 * buffer_margin,
             total_seconds,
         )
 
@@ -2138,8 +2458,29 @@ class SignalAppWidget(QWidget):
             "Loading data..."
         )
 
+        visible_seconds = max(
+            0.0,
+            visible_end - visible_start,
+        )
+
+        # Views from 3 minutes upward use the lightweight display path.
+        # Running the full-resolution processing chain already becomes
+        # expensive at 3 minutes (about 9 million samples at 50 kHz).
+        # Peak detection itself continues independently in the existing
+        # background analysis/cache.
+        if visible_seconds >= 180.0:
+            loader = self.signal_analyzer.load_display_window_fast
+            loading_message = "Loading overview..."
+        else:
+            loader = self.signal_analyzer.load_window
+            loading_message = "Loading data..."
+
+        self.loading_label.setText(
+            loading_message
+        )
+
         worker = Worker(
-            self.signal_analyzer.load_window,
+            loader,
             signal_path=self.signal_path,
             start_x=start_sample,
             end_x=end_sample,
@@ -2375,10 +2716,13 @@ class SignalAppWidget(QWidget):
         ):
             return
 
-        self.load_buffer(
-            new_min,
-            new_max,
-            preserve_target=True,
+        # Moving the visible axis directly is much lighter than
+        # re-running load_window for every keyboard press. The chart
+        # requests a new data buffer only when the visible range gets
+        # close to (or moves beyond) the currently loaded data.
+        self.signal_window_chart.pan_by_seconds(
+            seconds,
+            request_buffer=True,
         )
 
     # =============================================================
@@ -2389,17 +2733,17 @@ class SignalAppWidget(QWidget):
     def move_view_left(
         self
     ):
-        self.move_view_by_seconds(
-            -5.0
-        )
+        # Match the Previous window button exactly: move one full
+        # currently visible window to the left.
+        self.previous_window_signal_analyzer()
 
     @Slot()
     def move_view_right(
         self
     ):
-        self.move_view_by_seconds(
-            5.0
-        )
+        # Match the Next window button exactly: move one full
+        # currently visible window to the right.
+        self.next_window_signal_analyzer()
 
     @Slot()
     def move_view_left_fast(
@@ -2875,6 +3219,137 @@ class SignalAppWidget(QWidget):
                     self.signal_path
                 )
             )
+            self.schedule_visible_fast_view_peak_refresh()
+
+    # =============================================================
+    # LIVE PEAK REFRESH FOR WIDE / FAST DISPLAY VIEWS
+    # =============================================================
+
+    def schedule_visible_fast_view_peak_refresh(
+        self
+    ):
+        if self.signal_path is None:
+            return
+
+        axis = self.signal_window_chart.axis_x
+        visible_start = float(axis.min())
+        visible_end = float(axis.max())
+        visible_seconds = max(0.0, visible_end - visible_start)
+
+        # Only 3-minute and wider views use the fast display path.
+        if visible_seconds < 180.0:
+            self.fast_peak_refresh_last_count = -1
+            return
+
+        cached_peak_times = (
+            self.signal_analyzer.get_cached_peak_times(
+                self.signal_path
+            )
+        )
+
+        if cached_peak_times.size == 0:
+            visible_peak_count = 0
+        else:
+            visible_peak_count = int(
+                np.count_nonzero(
+                    (cached_peak_times >= visible_start)
+                    & (cached_peak_times <= visible_end)
+                )
+            )
+
+        if (
+            visible_peak_count
+            == self.fast_peak_refresh_last_count
+        ):
+            return
+
+        self.fast_peak_refresh_last_count = visible_peak_count
+        self.fast_peak_refresh_timer.start()
+
+    @Slot()
+    def refresh_visible_fast_view_peaks(
+        self
+    ):
+        if (
+            self.signal_path is None
+            or self.fast_peak_refresh_running
+        ):
+            return
+
+        axis = self.signal_window_chart.axis_x
+        visible_start = float(axis.min())
+        visible_end = float(axis.max())
+        visible_seconds = max(0.0, visible_end - visible_start)
+
+        if visible_seconds < 180.0:
+            return
+
+        buffer_start, buffer_end = (
+            self.calculate_buffer_range(
+                visible_start,
+                visible_end,
+            )
+        )
+
+        start_sample = int(
+            buffer_start * self.signal_analyzer.SAMPLE_RATE
+        )
+        end_sample = int(
+            buffer_end * self.signal_analyzer.SAMPLE_RATE
+        )
+
+        if end_sample <= start_sample:
+            return
+
+        # Keep the exact user view in place while the lightweight
+        # display data is rebuilt with the newly cached peak samples.
+        self.signal_window_chart.preserve_visible_range(
+            visible_start,
+            visible_end,
+        )
+
+        self.fast_peak_refresh_running = True
+
+        worker = Worker(
+            self.signal_analyzer.load_display_window_fast,
+            signal_path=self.signal_path,
+            start_x=start_sample,
+            end_x=end_sample,
+            set_chart_axis_y=self.chart_set_axis_y,
+            update_chart=self.chart_update_data,
+            update_peaks=self.chart_update_peaks,
+            update_position=False,
+        )
+
+        worker.signals.finished.connect(
+            self.fast_peak_refresh_finished
+        )
+        worker.signals.error.connect(
+            self.fast_peak_refresh_error
+        )
+
+        self.threadpool.start(worker)
+
+    @Slot()
+    def fast_peak_refresh_finished(
+        self
+    ):
+        self.fast_peak_refresh_running = False
+
+        # If additional cache windows completed while this refresh was
+        # running, schedule one more coalesced update.
+        self.schedule_visible_fast_view_peak_refresh()
+
+    @Slot(tuple)
+    def fast_peak_refresh_error(
+        self,
+        error_data,
+    ):
+        self.fast_peak_refresh_running = False
+        print(
+            "Fast peak refresh failed:",
+            error_data,
+        )
 
     @Slot(object)
     def full_analysis_result(
@@ -2931,6 +3406,7 @@ class SignalAppWidget(QWidget):
         self.peak_overview.set_peak_times(
             self.full_analysis_peak_times
         )
+        self.schedule_visible_fast_view_peak_refresh()
 
         self.update_cumulative_peak_count(
             float(

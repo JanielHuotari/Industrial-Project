@@ -152,8 +152,13 @@ class PannableChartView(QChartView):
             * seconds_per_pixel
         )
 
+        # While dragging, only move the visible axis. Loading and
+        # processing a new signal buffer for every mouse-move event
+        # makes long/custom ranges feel very laggy. The final buffer
+        # check is performed in mouseReleaseEvent instead.
         self.owner.pan_by_seconds(
-            seconds_delta
+            seconds_delta,
+            request_buffer=False,
         )
 
         event.accept()
@@ -909,6 +914,7 @@ class SignalWindowChartWidget(QWidget):
     def pan_by_seconds(
         self,
         seconds: float,
+        request_buffer: bool = True,
     ):
         current_min = float(
             self.axis_x.min()
@@ -959,39 +965,10 @@ class SignalWindowChartWidget(QWidget):
                 - visible_width,
             )
 
-        # ---------------------------------------------------------
-        # BUFFER BOUNDARIES
-        # ---------------------------------------------------------
-
-        if (
-            self.loaded_max_x
-            > self.loaded_min_x
-        ):
-            if (
-                new_min
-                < self.loaded_min_x
-            ):
-                new_min = (
-                    self.loaded_min_x
-                )
-
-                new_max = (
-                    new_min
-                    + visible_width
-                )
-
-            if (
-                new_max
-                > self.loaded_max_x
-            ):
-                new_max = (
-                    self.loaded_max_x
-                )
-
-                new_min = (
-                    new_max
-                    - visible_width
-                )
+        # Do not clamp panning to the currently loaded buffer.
+        # The axis can move freely inside the whole signal while the
+        # existing data remains on screen. A new buffer is requested
+        # only when needed, which keeps dragging responsive.
 
         self.axis_x.setRange(
             new_min,
@@ -1000,11 +977,12 @@ class SignalWindowChartWidget(QWidget):
 
         self.emit_visible_range()
 
-        self.maybe_request_new_buffer(
-            new_min,
-            new_max,
-            direction=seconds,
-        )
+        if request_buffer:
+            self.maybe_request_new_buffer(
+                new_min,
+                new_max,
+                direction=seconds,
+            )
 
     # =============================================================
     # BUFFER PREFETCH
