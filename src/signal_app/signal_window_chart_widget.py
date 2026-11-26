@@ -407,10 +407,7 @@ class SignalWindowChartWidget(QWidget):
             20.0,
         )
 
-        self.axis_y.setRange(
-            -75.0,
-            75.0,
-        )
+        self.axis_y.setRange(0.0, self.minimum_y_range)
 
         # ---------------------------------------------------------
         # VIEW
@@ -573,60 +570,18 @@ class SignalWindowChartWidget(QWidget):
         ):
             return
 
-        current_range = (
-            max_y
-            - min_y
-        )
+        y_bottom = min(0.0, float(min_y))
+        y_top = max(float(max_y), y_bottom + self.minimum_y_range)
 
-        if current_range <= 0:
-            center = min_y
-
-            min_y = (
-                center
-                - self.minimum_y_range / 2
+        if float(max_y) > y_bottom:
+            y_top = max(
+                float(max_y) * 1.05,
+                y_bottom + self.minimum_y_range,
             )
-
-            max_y = (
-                center
-                + self.minimum_y_range / 2
-            )
-
-        elif (
-            current_range
-            < self.minimum_y_range
-        ):
-            center = (
-                min_y
-                + max_y
-            ) / 2.0
-
-            half_range = (
-                self.minimum_y_range
-                / 2.0
-            )
-
-            min_y = (
-                center
-                - half_range
-            )
-
-            max_y = (
-                center
-                + half_range
-            )
-
-        else:
-            padding = (
-                current_range
-                * 0.05
-            )
-
-            min_y -= padding
-            max_y += padding
 
         self.axis_y.setRange(
-            float(min_y),
-            float(max_y),
+            y_bottom,
+            float(y_top),
         )
 
     # =============================================================
