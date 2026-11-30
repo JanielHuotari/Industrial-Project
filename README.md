@@ -8,7 +8,7 @@ Our goal for this project was to create an efficient and user-friendly tool for 
 
 | Requirements | Details|
 | ------------- | ------------- |
-| Operating system  | macOs or Windows 10/11 (We haven't tested this application on Linux)  |
+| Operating system  | macOS or Windows 10/11 (We haven't tested this application on Linux)  |
 | Python  | Version 3.14  |
 | Package and Project Manager  | uv  |
 | Internet Connection  | Required for downloading dependencies during the first launch. |
