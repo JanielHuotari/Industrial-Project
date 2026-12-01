@@ -6,12 +6,18 @@ from PySide6.QtCore import (
     Qt,
     QThreadPool,
     QTimer,
+    QVariantAnimation,
+    QEasingCurve,
+    QRectF,
     Signal,
     Slot,
 )
 
 from PySide6.QtGui import (
     QIntValidator,
+    QColor,
+    QPainter,
+    QPen,
     QKeySequence,
     QShortcut,
 )
@@ -40,6 +46,66 @@ from signal_app.worker import Worker
 # ================================================================
 # COMBO BOX WITH CUSTOM ARROW
 # ================================================================
+
+class LoadingPeakOverviewWidget(PeakOverviewWidget):
+    """Show the sequential analysis frontier without blocking navigation."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.analysis_active = False
+        self.display_progress = 0.0
+        self.target_progress = 0.0
+        self.progress_animation = QVariantAnimation(self)
+        self.progress_animation.setDuration(240)
+        self.progress_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.progress_animation.valueChanged.connect(self._animate_progress)
+
+    def _animate_progress(self, value):
+        self.display_progress = float(value)
+        self.update()
+
+    def start_analysis(self):
+        self.progress_animation.stop()
+        self.analysis_active = True
+        self.display_progress = 0.0
+        self.target_progress = 0.0
+        self.update()
+
+    def set_analysis_progress(self, percent):
+        if not self.analysis_active:
+            return
+        target = max(self.target_progress, min(1.0, max(0.0, float(percent) / 100.0)))
+        if target == self.target_progress:
+            return
+        self.target_progress = target
+        self.progress_animation.stop()
+        self.progress_animation.setStartValue(self.display_progress)
+        self.progress_animation.setEndValue(target)
+        self.progress_animation.start()
+
+    def stop_analysis(self):
+        self.progress_animation.stop()
+        self.analysis_active = False
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.analysis_active or self.duration <= 0:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        left, top = 5.0, 5.0
+        right = max(left + 1.0, self.width() - 5.0)
+        bottom = max(top + 1.0, self.height() - 5.0)
+        x = left + self.display_progress * (right - left)
+        # A subtle tint distinguishes the remaining sequential scan area.
+        painter.fillRect(QRectF(x, top, max(0.0, right - x), bottom - top),
+                         QColor(7, 87, 109, 16))
+        painter.setPen(QPen(QColor("#34949B"), 3.0, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(QRectF(x, top, 0.0, bottom - top).topLeft(),
+                         QRectF(x, top, 0.0, bottom - top).bottomLeft())
+        painter.end()
+
 
 class ArrowComboBox(QComboBox):
     def __init__(
@@ -1368,15 +1434,9 @@ class SignalAppWidget(QWidget):
             """
         )
 
-        self.peak_overview = PeakOverviewWidget()
-
-        self.chart_layout.addWidget(
-            self.peak_overview_label
-        )
-
-        self.chart_layout.addWidget(
-            self.peak_overview
-        )
+        self.peak_overview = LoadingPeakOverviewWidget()
+        self.chart_layout.addWidget(self.peak_overview_label)
+        self.chart_layout.addWidget(self.peak_overview)
 
         # ---------------------------------------------------------
         # TIMELINE
@@ -2199,6 +2259,7 @@ class SignalAppWidget(QWidget):
             dtype=np.float64,
         )
 
+        self.stop_overview_loading()
         self.peak_overview.clear_peaks()
         self.peak_overview.set_visible_range(0.0, 0.0)
 
@@ -3066,6 +3127,13 @@ class SignalAppWidget(QWidget):
     # BACKGROUND PEAK INDEXING
     # =============================================================
 
+    def start_overview_loading(self):
+        self.peak_overview.start_analysis()
+        self.status_value_label.setText("Loading... 0%")
+
+    def stop_overview_loading(self):
+        self.peak_overview.stop_analysis()
+
     def start_background_peak_analysis(
         self
     ):
@@ -3085,6 +3153,7 @@ class SignalAppWidget(QWidget):
         self.analysis_running = True
         self.analysis_progress = 0
         self.analysis_failed = False
+        self.start_overview_loading()
 
         self.find_all_peaks_button.setText(
             "Finding peaks..."
@@ -3150,12 +3219,9 @@ class SignalAppWidget(QWidget):
         self.analysis_running = True
         self.analysis_progress = 0
         self.analysis_failed = False
+        self.start_overview_loading()
 
         self.find_all_peaks_button.setText(
-            "Finding peaks..."
-        )
-
-        self.status_value_label.setText(
             "Finding peaks..."
         )
 
@@ -3209,6 +3275,8 @@ class SignalAppWidget(QWidget):
         self.find_all_peaks_popup.set_progress(
             self.analysis_progress
         )
+        self.peak_overview.set_analysis_progress(self.analysis_progress)
+        self.status_value_label.setText(f"Loading... {self.analysis_progress}%")
 
         # Full-file analysis stores each completed 60-second window
         # in SignalAnalyzer's cache. Refresh the overview immediately
@@ -3428,6 +3496,7 @@ class SignalAppWidget(QWidget):
         error_data,
     ):
         self.analysis_failed = True
+        self.stop_overview_loading()
 
         self.full_analysis_peak_count = (
             None
@@ -3459,12 +3528,14 @@ class SignalAppWidget(QWidget):
     def full_analysis_finished(
         self
     ):
+        self.stop_overview_loading()
         self.analysis_running = False
 
         if self.analysis_failed:
             self.find_all_peaks_button.setText(
                 "Find all peaks"
             )
+            self.status_value_label.setText("Error")
 
             return
 
