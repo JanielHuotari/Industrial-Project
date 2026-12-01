@@ -35,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 
 class PannableChartView(QChartView):
+    """Chart view supporting click-and-drag horizontal panning across the visible signal."""
     def __init__(
         self,
         chart: QChart,
@@ -57,15 +58,10 @@ class PannableChartView(QChartView):
             True
         )
 
-        # QChartView is based on QGraphicsView.
-        # The actual mouse surface is the viewport.
+        # Set cursor on the underlying viewport since QChartView inherits QGraphicsView
         self.viewport().setCursor(
             Qt.OpenHandCursor
         )
-
-    # =============================================================
-    # MOUSE PRESS
-    # =============================================================
 
     def mousePressEvent(
         self,
@@ -92,10 +88,6 @@ class PannableChartView(QChartView):
         super().mousePressEvent(
             event
         )
-
-    # =============================================================
-    # MOUSE MOVE
-    # =============================================================
 
     def mouseMoveEvent(
         self,
@@ -152,20 +144,13 @@ class PannableChartView(QChartView):
             * seconds_per_pixel
         )
 
-        # While dragging, only move the visible axis. Loading and
-        # processing a new signal buffer for every mouse-move event
-        # makes long/custom ranges feel very laggy. The final buffer
-        # check is performed in mouseReleaseEvent instead.
+        # Defer buffer checks until mouse release so dragging stays smooth on wide views
         self.owner.pan_by_seconds(
             seconds_delta,
             request_buffer=False,
         )
 
         event.accept()
-
-    # =============================================================
-    # MOUSE RELEASE
-    # =============================================================
 
     def mouseReleaseEvent(
         self,
@@ -192,10 +177,6 @@ class PannableChartView(QChartView):
             event
         )
 
-    # =============================================================
-    # LEAVE VIEW
-    # =============================================================
-
     def leaveEvent(
         self,
         event,
@@ -211,6 +192,8 @@ class PannableChartView(QChartView):
 
 
 class SignalWindowChartWidget(QWidget):
+    """Displays the signal waveform and detected peak markers with buffered panning."""
+
     visible_range_changed = Signal(
         float,
         float,
@@ -230,19 +213,8 @@ class SignalWindowChartWidget(QWidget):
     ):
         super().__init__()
 
-        # ---------------------------------------------------------
-        # SETTINGS
-        # ---------------------------------------------------------
-
         self.minimum_y_range = 150.0
-
-        # Request a new buffer when the visible range gets
-        # this close to the loaded buffer edge.
         self.buffer_prefetch_margin = 5.0
-
-        # ---------------------------------------------------------
-        # BUFFER STATE
-        # ---------------------------------------------------------
 
         self.loaded_min_x = 0.0
         self.loaded_max_x = 0.0
@@ -256,10 +228,6 @@ class SignalWindowChartWidget(QWidget):
             | None
         ) = None
 
-        # ---------------------------------------------------------
-        # PEAK STATE
-        # ---------------------------------------------------------
-
         self.all_peak_x = np.array(
             [],
             dtype=np.float64,
@@ -272,19 +240,11 @@ class SignalWindowChartWidget(QWidget):
 
         self.peak_number_provider = None
 
-        # ---------------------------------------------------------
-        # CHART
-        # ---------------------------------------------------------
-
         self.chart = QChart()
 
         self.chart.setAnimationOptions(
             QChart.NoAnimation
         )
-
-        # ---------------------------------------------------------
-        # SIGNAL SERIES
-        # ---------------------------------------------------------
 
         self.series = QLineSeries()
 
@@ -295,10 +255,6 @@ class SignalWindowChartWidget(QWidget):
         self.chart.addSeries(
             self.series
         )
-
-        # ---------------------------------------------------------
-        # PEAK SERIES
-        # ---------------------------------------------------------
 
         self.peak_series = (
             QScatterSeries()
@@ -336,10 +292,6 @@ class SignalWindowChartWidget(QWidget):
             self.show_peak_tooltip
         )
 
-        # ---------------------------------------------------------
-        # X AXIS
-        # ---------------------------------------------------------
-
         self.axis_x = QValueAxis()
 
         self.axis_x.setTickCount(
@@ -366,10 +318,6 @@ class SignalWindowChartWidget(QWidget):
         self.peak_series.attachAxis(
             self.axis_x
         )
-
-        # ---------------------------------------------------------
-        # Y AXIS
-        # ---------------------------------------------------------
 
         self.axis_y = QValueAxis()
 
@@ -398,20 +346,12 @@ class SignalWindowChartWidget(QWidget):
             self.axis_y
         )
 
-        # ---------------------------------------------------------
-        # INITIAL RANGE
-        # ---------------------------------------------------------
-
         self.axis_x.setRange(
             0.0,
             20.0,
         )
 
         self.axis_y.setRange(0.0, self.minimum_y_range)
-
-        # ---------------------------------------------------------
-        # VIEW
-        # ---------------------------------------------------------
 
         self.chart_view = (
             PannableChartView(
@@ -424,10 +364,6 @@ class SignalWindowChartWidget(QWidget):
             QSizePolicy.Expanding,
             QSizePolicy.Expanding,
         )
-
-        # ---------------------------------------------------------
-        # LAYOUT
-        # ---------------------------------------------------------
 
         self.main_layout = QHBoxLayout(
             self
@@ -444,8 +380,7 @@ class SignalWindowChartWidget(QWidget):
             self.chart_view
         )
 
-        # Custom peak tooltip. A normal QToolTip has a platform-defined
-        # timeout, so this QLabel stays visible for the whole hover.
+        # Use a custom label instead of QToolTip so the hover readout does not time out
         self.peak_tooltip = QLabel(
             self.chart_view.viewport()
         )
@@ -466,10 +401,6 @@ class SignalWindowChartWidget(QWidget):
             """
         )
         self.peak_tooltip.hide()
-
-    # =============================================================
-    # PEAK TOOLTIP
-    # =============================================================
 
     def set_peak_number_provider(
         self,
@@ -520,7 +451,6 @@ class SignalWindowChartWidget(QWidget):
         x = cursor_pos.x() + 14
         y = cursor_pos.y() + 14
 
-        # Keep the tooltip inside the chart viewport.
         max_x = max(
             0,
             viewport.width()
@@ -541,10 +471,6 @@ class SignalWindowChartWidget(QWidget):
         self.peak_tooltip.raise_()
         self.peak_tooltip.show()
 
-    # =============================================================
-    # SIGNAL DURATION
-    # =============================================================
-
     def set_signal_duration(
         self,
         duration: float,
@@ -554,9 +480,6 @@ class SignalWindowChartWidget(QWidget):
             float(duration),
         )
 
-    # =============================================================
-    # Y AXIS
-    # =============================================================
 
     @Slot(float, float)
     def set_axis_y(
@@ -583,10 +506,6 @@ class SignalWindowChartWidget(QWidget):
             y_bottom,
             float(y_top),
         )
-
-    # =============================================================
-    # SIGNAL BUFFER
-    # =============================================================
 
     @Slot(
         np.ndarray,
@@ -655,8 +574,6 @@ class SignalWindowChartWidget(QWidget):
 
         self.buffer_request_pending = False
 
-        # Clear old peak data until new peak data for this
-        # buffer arrives.
         self.all_peak_x = np.array(
             [],
             dtype=np.float64,
@@ -668,10 +585,6 @@ class SignalWindowChartWidget(QWidget):
         )
 
         self.peak_series.clear()
-
-        # ---------------------------------------------------------
-        # SELECT VISIBLE RANGE
-        # ---------------------------------------------------------
 
         if (
             self.preserved_visible_range
@@ -703,10 +616,6 @@ class SignalWindowChartWidget(QWidget):
                 self.loaded_min_x + 20.0,
                 self.loaded_max_x,
             )
-
-        # ---------------------------------------------------------
-        # SIGNAL BOUNDARIES
-        # ---------------------------------------------------------
 
         if visible_min < 0:
             visible_max -= visible_min
@@ -749,9 +658,6 @@ class SignalWindowChartWidget(QWidget):
             * 1000,
         )
 
-    # =============================================================
-    # PEAK BUFFER
-    # =============================================================
 
     @Slot(
         np.ndarray,
@@ -779,10 +685,6 @@ class SignalWindowChartWidget(QWidget):
         )
 
         self.update_visible_peaks()
-
-    # =============================================================
-    # FILTER VISIBLE PEAKS
-    # =============================================================
 
     def update_visible_peaks(
         self
@@ -842,9 +744,6 @@ class SignalWindowChartWidget(QWidget):
             )
         )
 
-    # =============================================================
-    # PRESERVE RANGE
-    # =============================================================
 
     def preserve_visible_range(
         self,
@@ -861,10 +760,6 @@ class SignalWindowChartWidget(QWidget):
             float(start_seconds),
             float(end_seconds),
         )
-
-    # =============================================================
-    # PAN
-    # =============================================================
 
     def pan_by_seconds(
         self,
@@ -897,10 +792,6 @@ class SignalWindowChartWidget(QWidget):
             + seconds
         )
 
-        # ---------------------------------------------------------
-        # SIGNAL BOUNDARIES
-        # ---------------------------------------------------------
-
         if new_min < 0:
             new_min = 0.0
             new_max = visible_width
@@ -920,11 +811,7 @@ class SignalWindowChartWidget(QWidget):
                 - visible_width,
             )
 
-        # Do not clamp panning to the currently loaded buffer.
-        # The axis can move freely inside the whole signal while the
-        # existing data remains on screen. A new buffer is requested
-        # only when needed, which keeps dragging responsive.
-
+        # Allow moving across the loaded buffer edge smoothly; prefetching handles new data
         self.axis_x.setRange(
             new_min,
             new_max,
@@ -938,10 +825,6 @@ class SignalWindowChartWidget(QWidget):
                 new_max,
                 direction=seconds,
             )
-
-    # =============================================================
-    # BUFFER PREFETCH
-    # =============================================================
 
     def maybe_request_new_buffer(
         self,
@@ -960,7 +843,6 @@ class SignalWindowChartWidget(QWidget):
 
         request_buffer = False
 
-        # Moving right and approaching the right edge.
         if (
             direction >= 0
             and visible_max
@@ -977,7 +859,6 @@ class SignalWindowChartWidget(QWidget):
         ):
             request_buffer = True
 
-        # Moving left and approaching the left edge.
         if (
             direction <= 0
             and visible_min
@@ -1000,10 +881,6 @@ class SignalWindowChartWidget(QWidget):
             visible_max,
         )
 
-    # =============================================================
-    # VISIBLE RANGE
-    # =============================================================
-
     def emit_visible_range(
         self
     ):
@@ -1021,10 +898,6 @@ class SignalWindowChartWidget(QWidget):
             visible_min,
             visible_max,
         )
-
-    # =============================================================
-    # MOUSE RELEASE CHECK
-    # =============================================================
 
     def request_current_range(
         self

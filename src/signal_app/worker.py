@@ -44,7 +44,6 @@ class Worker(QRunnable):
 
     @Slot()
     def run(self):
-        # Initialize the runner function with passed args and kwargs
         try:
             result = self.fn(*self.args, **self.kwargs)
         except:

@@ -12,10 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 class SignalConverter:
-    """
-    CSV to binary converter using Pandas C-engine and chunked reading,
-    with performance logging and timing metrics.
-    """
+    """Converts CSV signal files into an int16 memory-mapped binary format in chunks."""
 
     cancelled: bool = False
 
@@ -36,12 +33,12 @@ class SignalConverter:
         start_time = time.perf_counter()
         logger.debug("Starting Pandas conversion for '%s'", source_signal_path.name)
 
-        # 1. Fast row count using raw byte reading
+        # Count data rows first so the memmap target can be pre-allocated
         row_count = 0
-        buffer_size = 1024 * 1024 * 10  # 10 MB buffer
+        buffer_size = 1024 * 1024 * 10 
         try:
             with source_signal_path.open("rb") as f:
-                f.readline()  # Skip header
+                f.readline() 
                 while chunk := f.read(buffer_size):
                     row_count += chunk.count(b'\n')
                     if self.cancelled:
@@ -56,7 +53,6 @@ class SignalConverter:
 
         logger.debug(f"Total rows to convert: {row_count:,}")
 
-        # 2. Create memory-mapped target file
         try:
             data = np.memmap(
                 target_signal_path,
@@ -70,7 +66,6 @@ class SignalConverter:
             logger.error("Failed to create memory map: %s", e)
             return False
 
-        # 3. Read and write using Pandas chunked reader (C-optimized)
         chunk_size = 500_000
         written_rows = 0
 
@@ -84,6 +79,7 @@ class SignalConverter:
             )
 
             for chunk_df in chunk_iter:
+                # Remove partial output file if cancelled mid-conversion
                 if self.cancelled:
                     del data
                     if target_signal_path.is_file():
@@ -109,12 +105,11 @@ class SignalConverter:
                 target_signal_path.unlink()
             return False
 
-        # Laske kokonaisaika ja tulosta näyttävät tilastot terminaaliin
         elapsed_time = time.perf_counter() - start_time
         file_size_gb = source_signal_path.stat().st_size / (1024**3)
         
         print("\n" + "="*50)
-        print(" 🚀 BINARY CONVERSION COMPLETED SUCCESSFULLY")
+        print("BINARY CONVERSION COMPLETED SUCCESSFULLY")
         print("="*50)
         print(f" Source file      : {source_signal_path.name} ({file_size_gb:.2f} GB)")
         print(f" Target file      : {target_signal_path.name}")

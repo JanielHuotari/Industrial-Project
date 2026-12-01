@@ -35,6 +35,7 @@ logger = logging.getLogger(
 
 
 class SignalAppMainWindow(QMainWindow):
+    """Main window managing file selection, CSV-to-binary conversion, and the signal view."""
     signal_path: Path | None = None
 
     last_dir: Path = Path.home()
@@ -44,25 +45,13 @@ class SignalAppMainWindow(QMainWindow):
     ):
         super().__init__()
 
-        # =========================================================
-        # WINDOW
-        # =========================================================
-
         self.setWindowTitle(
             "Signal Analyzer"
         )
 
-        # =========================================================
-        # THREAD POOL
-        # =========================================================
-
         self.threadpool = (
             QThreadPool.globalInstance()
         )
-
-        # =========================================================
-        # CONVERSION STATE
-        # =========================================================
 
         self.conversion_progress: (
             ConversionProgress | None
@@ -80,10 +69,6 @@ class SignalAppMainWindow(QMainWindow):
             False
         )
 
-        # =========================================================
-        # MAIN WIDGET
-        # =========================================================
-
         self.signal_app_widget = (
             SignalAppWidget()
         )
@@ -96,20 +81,12 @@ class SignalAppMainWindow(QMainWindow):
             self.file_open_action
         )
 
-        # =========================================================
-        # FILE MENU
-        # =========================================================
-
         self.file_menu = (
             self.menuBar()
             .addMenu(
                 "&File"
             )
         )
-
-        # ---------------------------------------------------------
-        # OPEN
-        # ---------------------------------------------------------
 
         file_open_action = (
             self.file_menu.addAction(
@@ -121,10 +98,6 @@ class SignalAppMainWindow(QMainWindow):
         file_open_action.setShortcut(
             "Ctrl+O"
         )
-
-        # ---------------------------------------------------------
-        # CONVERT
-        # ---------------------------------------------------------
 
         file_convert_action = (
             self.file_menu.addAction(
@@ -139,10 +112,6 @@ class SignalAppMainWindow(QMainWindow):
 
         self.file_menu.addSeparator()
 
-        # ---------------------------------------------------------
-        # QUIT
-        # ---------------------------------------------------------
-
         file_quit_action = (
             self.file_menu.addAction(
                 "Quit",
@@ -153,10 +122,6 @@ class SignalAppMainWindow(QMainWindow):
         file_quit_action.setShortcut(
             "Ctrl+Q"
         )
-
-    # =============================================================
-    # OPEN FILE
-    # =============================================================
 
     def file_open_action(
         self
@@ -191,10 +156,6 @@ class SignalAppMainWindow(QMainWindow):
             signal_path.parent
         )
 
-        # ---------------------------------------------------------
-        # NPY
-        # ---------------------------------------------------------
-
         if (
             signal_path.suffix.lower()
             == ".npy"
@@ -214,10 +175,6 @@ class SignalAppMainWindow(QMainWindow):
 
             return
 
-        # ---------------------------------------------------------
-        # CSV
-        # ---------------------------------------------------------
-
         if (
             signal_path.suffix.lower()
             == ".csv"
@@ -232,10 +189,7 @@ class SignalAppMainWindow(QMainWindow):
                 )
             )
 
-            # -----------------------------------------------------
-            # EXISTING NPY
-            # -----------------------------------------------------
-
+            # Reuse matching .npy cache if already converted to avoid repeating slow CSV parsing
             if binary_path.is_file():
                 logger.debug(
                     "Found existing binary cache: '%s'",
@@ -252,10 +206,6 @@ class SignalAppMainWindow(QMainWindow):
 
                 return
 
-            # -----------------------------------------------------
-            # AUTO CONVERT CSV -> NPY
-            # -----------------------------------------------------
-
             logger.debug(
                 (
                     "Binary cache not found. "
@@ -271,10 +221,6 @@ class SignalAppMainWindow(QMainWindow):
 
             return
 
-        # ---------------------------------------------------------
-        # UNSUPPORTED
-        # ---------------------------------------------------------
-
         QMessageBox.warning(
             self,
             "Unsupported file",
@@ -283,10 +229,6 @@ class SignalAppMainWindow(QMainWindow):
                 "or NPY signal file."
             ),
         )
-
-    # =============================================================
-    # MANUAL CONVERT
-    # =============================================================
 
     def file_convert_action(
         self
@@ -355,10 +297,6 @@ class SignalAppMainWindow(QMainWindow):
                 )
             )
 
-        # ---------------------------------------------------------
-        # EXISTING TARGET
-        # ---------------------------------------------------------
-
         if target_path.exists():
             answer = (
                 QMessageBox.question(
@@ -401,10 +339,6 @@ class SignalAppMainWindow(QMainWindow):
             load_after=True,
         )
 
-    # =============================================================
-    # START CONVERSION
-    # =============================================================
-
     def _start_conversion(
         self,
         source_path: Path,
@@ -434,17 +368,9 @@ class SignalAppMainWindow(QMainWindow):
             load_after
         )
 
-        # ---------------------------------------------------------
-        # CONVERTER
-        # ---------------------------------------------------------
-
         self.active_converter = (
             SignalConverter()
         )
-
-        # ---------------------------------------------------------
-        # PROGRESS DIALOG
-        # ---------------------------------------------------------
 
         self.conversion_progress = (
             ConversionProgress(
@@ -459,10 +385,6 @@ class SignalAppMainWindow(QMainWindow):
         self.conversion_progress.cancelled.connect(
             self.active_converter.cancel
         )
-
-        # ---------------------------------------------------------
-        # WORKER
-        # ---------------------------------------------------------
 
         worker = Worker(
             self.active_converter.start,
@@ -497,10 +419,6 @@ class SignalAppMainWindow(QMainWindow):
             source_path,
             target_path,
         )
-
-    # =============================================================
-    # CONVERSION RESULT
-    # =============================================================
 
     def _conversion_result(
         self,
@@ -553,8 +471,7 @@ class SignalAppMainWindow(QMainWindow):
                 target_path
             )
 
-            # Give the progress dialog time to close
-            # before loading the new signal.
+            # Defer loading briefly so the progress dialog can close cleanly first
             QTimer.singleShot(
                 100,
                 lambda: (
@@ -564,10 +481,6 @@ class SignalAppMainWindow(QMainWindow):
                     )
                 ),
             )
-
-    # =============================================================
-    # CONVERSION ERROR
-    # =============================================================
 
     def _conversion_error(
         self,
@@ -588,10 +501,6 @@ class SignalAppMainWindow(QMainWindow):
                 "for more information."
             ),
         )
-
-    # =============================================================
-    # CONVERSION FINISHED
-    # =============================================================
 
     def _conversion_finished(
         self
@@ -620,10 +529,6 @@ class SignalAppMainWindow(QMainWindow):
             False
         )
 
-    # =============================================================
-    # CLOSE APPLICATION
-    # =============================================================
-
     def closeEvent(
         self,
         event: QCloseEvent,
@@ -641,11 +546,6 @@ class SignalAppMainWindow(QMainWindow):
         )
 
         event.accept()
-
-
-# =================================================================
-# APPLICATION ENTRY POINT
-# =================================================================
 
 def run():
     app = QApplication(

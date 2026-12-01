@@ -43,10 +43,6 @@ from signal_app.peak_overview_widget import PeakOverviewWidget
 from signal_app.worker import Worker
 
 
-# ================================================================
-# COMBO BOX WITH CUSTOM ARROW
-# ================================================================
-
 class LoadingPeakOverviewWidget(PeakOverviewWidget):
     """Show the sequential analysis frontier without blocking navigation."""
 
@@ -108,6 +104,7 @@ class LoadingPeakOverviewWidget(PeakOverviewWidget):
 
 
 class ArrowComboBox(QComboBox):
+    """Combo box with a custom arrow label positioned on the right edge."""
     def __init__(
         self,
         parent=None,
@@ -141,8 +138,7 @@ class ArrowComboBox(QComboBox):
             """
         )
 
-        # Let mouse clicks pass through the arrow
-        # so the whole combo box remains clickable.
+        # Pass clicks through the overlay arrow so opening the popup works anywhere on the control
         self.arrow_label.setAttribute(
             Qt.WA_TransparentForMouseEvents,
             True,
@@ -171,13 +167,8 @@ class ArrowComboBox(QComboBox):
         self.arrow_label.raise_()
 
 
-
-
-# ================================================================
-# CUSTOM VIEW RANGE DIALOG
-# ================================================================
-
 class CustomViewRangeDialog(QDialog):
+    """Dialog for entering a custom visible window duration in minutes."""
     MIN_MINUTES = 1
     MAX_MINUTES = 30
 
@@ -388,11 +379,8 @@ class CustomViewRangeDialog(QDialog):
         return int(self.minutes_input.text())
 
 
-# ================================================================
-# FIND ALL PEAKS POPUP
-# ================================================================
-
 class FindAllPeaksPopup(QDialog):
+    """Frameless popup showing progress and total count during full-recording peak analysis."""
     def __init__(
         self,
         parent=None,
@@ -428,10 +416,6 @@ class FindAllPeaksPopup(QDialog):
             """
         )
 
-        # ---------------------------------------------------------
-        # OUTER LAYOUT
-        # ---------------------------------------------------------
-
         self.outer_layout = QVBoxLayout(
             self
         )
@@ -446,10 +430,6 @@ class FindAllPeaksPopup(QDialog):
         self.outer_layout.setSpacing(
             0
         )
-
-        # ---------------------------------------------------------
-        # ROUNDED CONTENT FRAME
-        # ---------------------------------------------------------
 
         self.content_frame = QFrame()
 
@@ -475,10 +455,6 @@ class FindAllPeaksPopup(QDialog):
             self.content_frame
         )
 
-        # ---------------------------------------------------------
-        # MAIN CONTENT LAYOUT
-        # ---------------------------------------------------------
-
         self.main_layout = QVBoxLayout(
             self.content_frame
         )
@@ -493,10 +469,6 @@ class FindAllPeaksPopup(QDialog):
         self.main_layout.setSpacing(
             14
         )
-
-        # ---------------------------------------------------------
-        # HEADER
-        # ---------------------------------------------------------
 
         self.header_layout = QHBoxLayout()
 
@@ -576,9 +548,6 @@ class FindAllPeaksPopup(QDialog):
             self.header_layout
         )
 
-        # ---------------------------------------------------------
-        # STATUS
-        # ---------------------------------------------------------
 
         self.status_label = QLabel(
             "Finding peaks..."
@@ -599,10 +568,6 @@ class FindAllPeaksPopup(QDialog):
         self.main_layout.addWidget(
             self.status_label
         )
-
-        # ---------------------------------------------------------
-        # PROGRESS BAR
-        # ---------------------------------------------------------
 
         self.progress_bar = QProgressBar()
 
@@ -646,9 +611,6 @@ class FindAllPeaksPopup(QDialog):
             self.progress_bar
         )
 
-        # ---------------------------------------------------------
-        # RESULT
-        # ---------------------------------------------------------
 
         self.result_label = QLabel(
             ""
@@ -796,11 +758,8 @@ class FindAllPeaksPopup(QDialog):
         self.adjustSize()
 
 
-# ================================================================
-# SIGNAL APP WIDGET
-# ================================================================
-
 class SignalAppWidget(QWidget):
+    """Main workspace widget combining controls, signal chart, peak overview, and summary cards."""
     signal_path: Path | None = None
 
     DEFAULT_VISIBLE_SECONDS = 60.0
@@ -827,19 +786,11 @@ class SignalAppWidget(QWidget):
     ):
         super().__init__()
 
-        # ---------------------------------------------------------
-        # COLORS
-        # ---------------------------------------------------------
-
         self.main_color = "#07576D"
         self.secondary_color = "#34949B"
         self.light_color = "#BFDDE0"
         self.background_color = "#F2F2F2"
         self.highlight_color = "#0A6F79"
-
-        # ---------------------------------------------------------
-        # ANALYSIS STATE
-        # ---------------------------------------------------------
 
         self.analysis_running = False
         self.analysis_progress = 0
@@ -848,17 +799,15 @@ class SignalAppWidget(QWidget):
             int | None
         ) = None
 
-        # Absolute peak times from the completed full-file analysis.
-        # Peaks are still detected by SignalAnalyzer/SignalProcessor.
         self.full_analysis_peak_times = np.array(
             [],
             dtype=np.float64,
         )
 
-        # Cumulative peak count state for 0 -> visible end time.
         self.cumulative_count_running = False
         self.pending_cumulative_end_seconds: float | None = None
 
+        # Debounce cumulative peak counting while scrubbing/navigating
         self.cumulative_count_timer = QTimer(
             self
         )
@@ -872,8 +821,6 @@ class SignalAppWidget(QWidget):
             self.start_cumulative_peak_count
         )
 
-        # Animated loading indicator shown in the Peaks found card
-        # while missing peak windows are being analyzed.
         self.peak_loading_frames = [
             "◐",
             "◓",
@@ -893,10 +840,7 @@ class SignalAppWidget(QWidget):
             self.update_peak_loading_spinner
         )
 
-        # Debounced refresh for wide/fast display views. The full-file
-        # peak analysis may discover peaks after the user has already
-        # navigated to that area. Refresh only when the visible wide
-        # view actually gains new cached peaks.
+        # Refresh wide view peaks only after background analysis caches new peaks in range
         self.fast_peak_refresh_timer = QTimer(
             self
         )
@@ -913,10 +857,6 @@ class SignalAppWidget(QWidget):
         self.fast_peak_refresh_last_count = -1
 
         self.analysis_failed = False
-
-        # ---------------------------------------------------------
-        # MAIN LAYOUT
-        # ---------------------------------------------------------
 
         self.main_layout = QHBoxLayout(
             self
@@ -941,10 +881,6 @@ class SignalAppWidget(QWidget):
             }}
             """
         )
-
-        # ---------------------------------------------------------
-        # SIDEBAR
-        # ---------------------------------------------------------
 
         self.sidebar = QFrame()
 
@@ -976,10 +912,6 @@ class SignalAppWidget(QWidget):
             12
         )
 
-        # ---------------------------------------------------------
-        # SIDEBAR TITLE
-        # ---------------------------------------------------------
-
         self.sidebar_title = QLabel(
             "Signal Analyzer"
         )
@@ -999,9 +931,6 @@ class SignalAppWidget(QWidget):
             self.sidebar_title
         )
 
-        # ---------------------------------------------------------
-        # BUTTONS
-        # ---------------------------------------------------------
 
         self.open_file_button = QPushButton(
             "Open signal file"
@@ -1062,9 +991,6 @@ class SignalAppWidget(QWidget):
                 """
             )
 
-        # ---------------------------------------------------------
-        # VIEW RANGE
-        # ---------------------------------------------------------
 
         self.view_range_label = QLabel(
             "View range"
@@ -1081,7 +1007,6 @@ class SignalAppWidget(QWidget):
             """
         )
 
-        # Custom combo box with guaranteed visible arrow.
         self.view_range_combo = ArrowComboBox()
 
         self.view_range_combo.addItem(
@@ -1109,8 +1034,7 @@ class SignalAppWidget(QWidget):
             600.0,
         )
 
-        # Keep exactly one custom item in the list. Its text is
-        # updated after a custom range is chosen; no extra rows are added.
+        # Reuse this single custom item in place rather than inserting extra rows
         self.view_range_combo.addItem(
             "Custom...",
             "custom",
@@ -1120,8 +1044,6 @@ class SignalAppWidget(QWidget):
             self.view_range_combo.count() - 1
         )
         self.custom_view_range_seconds = 60.0
-        # Keep 1 minute as the default view even though 30 s is
-        # listed first in chronological order.
         self.last_view_range_index = 1
 
         self.view_range_combo.setCurrentIndex(
@@ -1171,9 +1093,6 @@ class SignalAppWidget(QWidget):
             """
         )
 
-        # ---------------------------------------------------------
-        # SIDEBAR ORDER
-        # ---------------------------------------------------------
 
         self.sidebar_layout.addSpacing(
             20
@@ -1216,10 +1135,6 @@ class SignalAppWidget(QWidget):
         )
 
         self.sidebar_layout.addStretch()
-
-        # ---------------------------------------------------------
-        # FILE CARD
-        # ---------------------------------------------------------
 
         self.file_info_frame = QFrame()
 
@@ -1311,9 +1226,6 @@ class SignalAppWidget(QWidget):
             self.file_info_frame
         )
 
-        # ---------------------------------------------------------
-        # CONTENT
-        # ---------------------------------------------------------
 
         self.content_widget = QWidget()
 
@@ -1349,10 +1261,6 @@ class SignalAppWidget(QWidget):
         self.content_layout.addWidget(
             self.header_label
         )
-
-        # ---------------------------------------------------------
-        # CHART FRAME
-        # ---------------------------------------------------------
 
         self.chart_frame = QFrame()
 
@@ -1394,10 +1302,6 @@ class SignalAppWidget(QWidget):
             self.chart_title
         )
 
-        # ---------------------------------------------------------
-        # CHART
-        # ---------------------------------------------------------
-
         self.signal_window_chart = (
             SignalWindowChartWidget()
         )
@@ -1415,9 +1319,6 @@ class SignalAppWidget(QWidget):
             self.signal_window_chart
         )
 
-        # ---------------------------------------------------------
-        # PEAK OVERVIEW
-        # ---------------------------------------------------------
 
         self.peak_overview_label = QLabel(
             "Peak overview"
@@ -1437,10 +1338,6 @@ class SignalAppWidget(QWidget):
         self.peak_overview = LoadingPeakOverviewWidget()
         self.chart_layout.addWidget(self.peak_overview_label)
         self.chart_layout.addWidget(self.peak_overview)
-
-        # ---------------------------------------------------------
-        # TIMELINE
-        # ---------------------------------------------------------
 
         self.timeline_slider = QSlider(
             Qt.Horizontal
@@ -1514,10 +1411,6 @@ class SignalAppWidget(QWidget):
             self.timeline_slider
         )
 
-        # ---------------------------------------------------------
-        # SLIDER BUBBLE
-        # ---------------------------------------------------------
-
         self.slider_time_label = QLabel(
             "00:00",
             self.chart_frame,
@@ -1547,10 +1440,6 @@ class SignalAppWidget(QWidget):
 
         self.slider_time_label.hide()
 
-        # ---------------------------------------------------------
-        # TIMELINE LABELS
-        # ---------------------------------------------------------
-
         self.slider_labels_layout = QHBoxLayout()
 
         self.slider_start_label = QLabel(
@@ -1574,10 +1463,6 @@ class SignalAppWidget(QWidget):
         self.chart_layout.addLayout(
             self.slider_labels_layout
         )
-
-        # ---------------------------------------------------------
-        # LOADING OVERLAY
-        # ---------------------------------------------------------
 
         self.loading_jobs = 0
 
@@ -1680,10 +1565,6 @@ class SignalAppWidget(QWidget):
             stretch=1,
         )
 
-        # ---------------------------------------------------------
-        # INFO CARDS
-        # ---------------------------------------------------------
-
         self.info_layout = QHBoxLayout()
 
         self.info_layout.setSpacing(
@@ -1733,10 +1614,6 @@ class SignalAppWidget(QWidget):
             stretch=1,
         )
 
-        # ---------------------------------------------------------
-        # ANALYZER
-        # ---------------------------------------------------------
-
         self.threadpool = (
             QThreadPool.globalInstance()
         )
@@ -1750,10 +1627,6 @@ class SignalAppWidget(QWidget):
                 self
             )
         )
-
-        # ---------------------------------------------------------
-        # CHART CONNECTIONS
-        # ---------------------------------------------------------
 
         self.chart_set_axis_y.connect(
             self.signal_window_chart.set_axis_y,
@@ -1777,10 +1650,6 @@ class SignalAppWidget(QWidget):
         self.signal_window_chart.buffer_load_requested.connect(
             self.load_pan_buffer
         )
-
-        # ---------------------------------------------------------
-        # BUTTON CONNECTIONS
-        # ---------------------------------------------------------
 
         self.open_file_button.clicked.connect(
             self.open_file_requested.emit
@@ -1814,10 +1683,6 @@ class SignalAppWidget(QWidget):
             False
         )
 
-        # ---------------------------------------------------------
-        # SLIDER CONNECTIONS
-        # ---------------------------------------------------------
-
         self.timeline_slider.sliderPressed.connect(
             self.show_slider_time
         )
@@ -1833,10 +1698,6 @@ class SignalAppWidget(QWidget):
         self.peak_overview.time_selected.connect(
             self.jump_to_overview_time
         )
-
-        # ---------------------------------------------------------
-        # KEYBOARD
-        # ---------------------------------------------------------
 
         self.left_shortcut = QShortcut(
             QKeySequence(
@@ -1882,10 +1743,6 @@ class SignalAppWidget(QWidget):
             self.move_view_right_fast
         )
 
-    # =============================================================
-    # RESIZE
-    # =============================================================
-
     def resizeEvent(
         self,
         event,
@@ -1896,9 +1753,6 @@ class SignalAppWidget(QWidget):
 
         self.position_loading_indicator()
 
-    # =============================================================
-    # INFO BOX
-    # =============================================================
 
     def create_info_box(
         self,
@@ -1972,6 +1826,17 @@ class SignalAppWidget(QWidget):
 
         if title == "Peaks found":
             self.peaks_value_label = value_label
+            self.peaks_range_label = QLabel("From start to --:--")
+            self.peaks_range_label.setStyleSheet(
+                """
+                QLabel {
+                    font-size: 11px;
+                    font-weight: normal;
+                    background: transparent;
+                }
+                """
+            )
+            layout.addWidget(self.peaks_range_label)
 
         elif title == "Current range":
             self.range_value_label = value_label
@@ -1981,9 +1846,6 @@ class SignalAppWidget(QWidget):
 
         return frame
 
-    # =============================================================
-    # VIEW RANGE
-    # =============================================================
 
     def get_selected_view_range(
         self
@@ -2018,9 +1880,7 @@ class SignalAppWidget(QWidget):
             self.view_range_combo.itemData(index)
         )
 
-        # Custom... opens its own dialog. Restore the previous real
-        # selection immediately so the combo popup can close cleanly
-        # before the modal dialog is opened (important on macOS).
+        # Revert combo index right away so the popup closes cleanly before the modal dialog opens
         if selected_value == "custom":
             previous_index = self.last_view_range_index
 
@@ -2061,8 +1921,6 @@ class SignalAppWidget(QWidget):
         custom_seconds = float(minutes * 60)
         self.custom_view_range_seconds = custom_seconds
 
-        # Reuse the same Custom item every time. This prevents the
-        # dropdown from filling with old custom values.
         self.view_range_combo.setItemText(
             self.custom_view_range_index,
             f"Custom: {minutes} min",
@@ -2078,9 +1936,7 @@ class SignalAppWidget(QWidget):
             self.custom_view_range_index
         )
 
-        # QComboBox keeps keyboard focus after the custom dialog on
-        # macOS. Clear it so Left/Right shortcuts control the chart
-        # instead of trying to change the combo-box selection.
+        # Return focus to the chart view so arrow keys pan the signal instead of changing the combo box
         self.view_range_combo.clearFocus()
 
         self.apply_view_range(custom_seconds)
@@ -2102,7 +1958,6 @@ class SignalAppWidget(QWidget):
         if total_seconds <= 0:
             return
 
-        # Never request more time than the recording actually contains.
         visible_seconds = min(
             max(1.0, float(visible_seconds)),
             total_seconds,
@@ -2140,9 +1995,6 @@ class SignalAppWidget(QWidget):
             preserve_target=True,
         )
 
-    # =============================================================
-    # POPUP POSITION
-    # =============================================================
 
     def show_find_all_peaks_popup(
         self
@@ -2173,9 +2025,6 @@ class SignalAppWidget(QWidget):
         popup.show()
         popup.raise_()
 
-    # =============================================================
-    # LOADING OVERLAY
-    # =============================================================
 
     def position_loading_indicator(
         self
@@ -2230,9 +2079,6 @@ class SignalAppWidget(QWidget):
         if self.loading_jobs == 0:
             self.loading_frame.hide()
 
-    # =============================================================
-    # SIGNAL PATH
-    # =============================================================
 
     def set_signal_path(
         self,
@@ -2319,6 +2165,7 @@ class SignalAppWidget(QWidget):
         self.peaks_value_label.setText(
             "0"
         )
+        self.peaks_range_label.setText("From start to --:--")
 
         self.status_value_label.setText(
             "Ready"
@@ -2354,13 +2201,8 @@ class SignalAppWidget(QWidget):
 
             self.current_window_signal_analyzer()
 
-            # Start indexing the entire signal immediately in the
-            # background so Peak overview fills automatically.
             self.start_background_peak_analysis()
 
-    # =============================================================
-    # DURATION
-    # =============================================================
 
     def get_total_duration(
         self
@@ -2402,10 +2244,6 @@ class SignalAppWidget(QWidget):
             )
         )
 
-    # =============================================================
-    # BUFFER RANGE
-    # =============================================================
-
     def calculate_buffer_range(
         self,
         visible_start: float,
@@ -2426,9 +2264,6 @@ class SignalAppWidget(QWidget):
             - visible_start,
         )
 
-        # Load only a small margin around the visible range.
-        # The previous 3x buffer made even a 2-minute view process
-        # 6 minutes of 50 kHz data, which made the UI appear stuck.
         buffer_margin = min(
             30.0,
             max(5.0, visible_seconds * 0.10),
@@ -2470,10 +2305,6 @@ class SignalAppWidget(QWidget):
             buffer_start,
             buffer_end,
         )
-
-    # =============================================================
-    # LOAD BUFFER
-    # =============================================================
 
     def load_buffer(
         self,
@@ -2524,11 +2355,7 @@ class SignalAppWidget(QWidget):
             visible_end - visible_start,
         )
 
-        # Views from 3 minutes upward use the lightweight display path.
-        # Running the full-resolution processing chain already becomes
-        # expensive at 3 minutes (about 9 million samples at 50 kHz).
-        # Peak detection itself continues independently in the existing
-        # background analysis/cache.
+        # Use lightweight display path for ranges of 3 min or more to keep UI responsive
         if visible_seconds >= 180.0:
             loader = self.signal_analyzer.load_display_window_fast
             loading_message = "Loading overview..."
@@ -2601,10 +2428,6 @@ class SignalAppWidget(QWidget):
             error_data,
         )
 
-    # =============================================================
-    # PAN BUFFER
-    # =============================================================
-
     @Slot(float, float)
     def load_pan_buffer(
         self,
@@ -2617,9 +2440,6 @@ class SignalAppWidget(QWidget):
             preserve_target=False,
         )
 
-    # =============================================================
-    # INITIAL WINDOW
-    # =============================================================
 
     @Slot()
     def current_window_signal_analyzer(
@@ -2646,10 +2466,6 @@ class SignalAppWidget(QWidget):
             preserve_target=True,
         )
 
-    # =============================================================
-    # VISIBLE RANGE
-    # =============================================================
-
     @Slot(float, float)
     def update_visible_range(
         self,
@@ -2672,13 +2488,15 @@ class SignalAppWidget(QWidget):
             f"{self.format_time(end_seconds)}"
         )
 
+        self.peaks_range_label.setText(
+            f"From start to {self.format_time(end_seconds)}"
+        )
+
         self.peak_overview.set_visible_range(
             start_seconds,
             end_seconds,
         )
 
-        # Peaks found means every detected peak from the beginning
-        # of the signal up to the end of the currently visible range.
         self.update_cumulative_peak_count(
             end_seconds
         )
@@ -2704,9 +2522,6 @@ class SignalAppWidget(QWidget):
 
         self.update_navigation_buttons()
 
-    # =============================================================
-    # MOVE VIEW
-    # =============================================================
 
     def move_view_by_seconds(
         self,
@@ -2777,33 +2592,23 @@ class SignalAppWidget(QWidget):
         ):
             return
 
-        # Moving the visible axis directly is much lighter than
-        # re-running load_window for every keyboard press. The chart
-        # requests a new data buffer only when the visible range gets
-        # close to (or moves beyond) the currently loaded data.
+        # Pan axis directly first; chart requests a new buffer only near/beyond loaded bounds
         self.signal_window_chart.pan_by_seconds(
             seconds,
             request_buffer=True,
         )
 
-    # =============================================================
-    # KEYBOARD
-    # =============================================================
 
     @Slot()
     def move_view_left(
         self
     ):
-        # Match the Previous window button exactly: move one full
-        # currently visible window to the left.
         self.previous_window_signal_analyzer()
 
     @Slot()
     def move_view_right(
         self
     ):
-        # Match the Next window button exactly: move one full
-        # currently visible window to the right.
         self.next_window_signal_analyzer()
 
     @Slot()
@@ -2822,9 +2627,6 @@ class SignalAppWidget(QWidget):
             20.0
         )
 
-    # =============================================================
-    # PREVIOUS / NEXT
-    # =============================================================
 
     @Slot()
     def previous_window_signal_analyzer(
@@ -2870,9 +2672,6 @@ class SignalAppWidget(QWidget):
                 width
             )
 
-    # =============================================================
-    # NAVIGATION
-    # =============================================================
 
     def update_navigation_buttons(
         self
@@ -2954,9 +2753,6 @@ class SignalAppWidget(QWidget):
             preserve_target=True,
         )
 
-    # =============================================================
-    # SLIDER
-    # =============================================================
 
     @Slot()
     def show_slider_time(
@@ -3123,9 +2919,6 @@ class SignalAppWidget(QWidget):
             preserve_target=True,
         )
 
-    # =============================================================
-    # BACKGROUND PEAK INDEXING
-    # =============================================================
 
     def start_overview_loading(self):
         self.peak_overview.start_analysis()
@@ -3137,10 +2930,7 @@ class SignalAppWidget(QWidget):
     def start_background_peak_analysis(
         self
     ):
-        """
-        Start the same full-file peak analysis automatically when an
-        NPY signal is opened, but do not open the results popup.
-        """
+        """Run full-file peak indexing in the background without opening the results popup."""
         if self.signal_path is None:
             return
 
@@ -3184,9 +2974,6 @@ class SignalAppWidget(QWidget):
             worker
         )
 
-    # =============================================================
-    # FIND / VIEW ALL PEAKS
-    # =============================================================
 
     @Slot()
     def find_all_peaks(
@@ -3278,9 +3065,7 @@ class SignalAppWidget(QWidget):
         self.peak_overview.set_analysis_progress(self.analysis_progress)
         self.status_value_label.setText(f"Loading... {self.analysis_progress}%")
 
-        # Full-file analysis stores each completed 60-second window
-        # in SignalAnalyzer's cache. Refresh the overview immediately
-        # so it fills from left to right while analysis is running.
+        # Update overview progressively as each window is cached by run_full_analysis
         if self.signal_path is not None:
             self.peak_overview.set_peak_times(
                 self.signal_analyzer.get_cached_peak_times(
@@ -3289,9 +3074,6 @@ class SignalAppWidget(QWidget):
             )
             self.schedule_visible_fast_view_peak_refresh()
 
-    # =============================================================
-    # LIVE PEAK REFRESH FOR WIDE / FAST DISPLAY VIEWS
-    # =============================================================
 
     def schedule_visible_fast_view_peak_refresh(
         self
@@ -3304,7 +3086,6 @@ class SignalAppWidget(QWidget):
         visible_end = float(axis.max())
         visible_seconds = max(0.0, visible_end - visible_start)
 
-        # Only 3-minute and wider views use the fast display path.
         if visible_seconds < 180.0:
             self.fast_peak_refresh_last_count = -1
             return
@@ -3369,8 +3150,6 @@ class SignalAppWidget(QWidget):
         if end_sample <= start_sample:
             return
 
-        # Keep the exact user view in place while the lightweight
-        # display data is rebuilt with the newly cached peak samples.
         self.signal_window_chart.preserve_visible_range(
             visible_start,
             visible_end,
@@ -3403,9 +3182,6 @@ class SignalAppWidget(QWidget):
         self
     ):
         self.fast_peak_refresh_running = False
-
-        # If additional cache windows completed while this refresh was
-        # running, schedule one more coalesced update.
         self.schedule_visible_fast_view_peak_refresh()
 
     @Slot(tuple)
@@ -3553,18 +3329,10 @@ class SignalAppWidget(QWidget):
                 "View all peaks"
             )
 
-    # =============================================================
-    # STOP ANALYSIS
-    # =============================================================
-
     def stop_signal_analyser(
         self
     ):
         self.signal_analyzer.stop()
-
-    # =============================================================
-    # PEAK LOADING SPINNER
-    # =============================================================
 
     def start_peak_loading_spinner(
         self
@@ -3601,10 +3369,6 @@ class SignalAppWidget(QWidget):
         self.peak_loading_timer.stop()
         self.peak_loading_active = False
 
-    # =============================================================
-    # CUMULATIVE PEAK COUNT
-    # =============================================================
-
     def get_peak_number_at_time(
         self,
         time_seconds: float,
@@ -3626,7 +3390,6 @@ class SignalAppWidget(QWidget):
             float(end_seconds),
         )
 
-        # Reuse cached full-analysis peak times when available.
         if (
             self.full_analysis_peak_count
             is not None
@@ -3651,8 +3414,6 @@ class SignalAppWidget(QWidget):
             )
             return
 
-        # If all required 60-second windows are already cached in
-        # SignalAnalyzer, update immediately without starting a worker.
         cached_count = self.signal_analyzer.get_cached_peak_count_until(
             self.signal_path,
             end_seconds,
@@ -3671,9 +3432,6 @@ class SignalAppWidget(QWidget):
             )
             return
 
-        # Otherwise calculate only the missing fixed windows in the
-        # background. The short debounce avoids starting workers for
-        # every mouse pixel while still keeping the card responsive.
         self.pending_cumulative_end_seconds = (
             end_seconds
         )
@@ -3770,9 +3528,6 @@ class SignalAppWidget(QWidget):
             .max()
         )
 
-        # Only show this result if it still belongs to the current
-        # graph position. An older worker must not overwrite a newer
-        # requested position.
         if abs(
             result_end
             - current_end
@@ -3814,9 +3569,6 @@ class SignalAppWidget(QWidget):
 
         self.stop_peak_loading_spinner()
 
-    # =============================================================
-    # TIME FORMAT
-    # =============================================================
 
     def format_time(
         self,
