@@ -6,6 +6,8 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 
 class PeakOverviewWidget(QWidget):
+    """Overview bar showing peak density across the recording and the active viewport."""
+
     time_selected = Signal(float)
 
     def __init__(self, parent=None):
@@ -42,6 +44,7 @@ class PeakOverviewWidget(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and self.duration > 0:
+            # Map horizontal click position to recording time
             width = max(1.0, float(self.width()))
             ratio = min(1.0, max(0.0, event.position().x() / width))
             self.time_selected.emit(ratio * self.duration)

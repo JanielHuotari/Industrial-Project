@@ -11,9 +11,7 @@ from PySide6.QtWidgets import (
 
 
 class ConversionProgress(QDialog):
-    """
-    Custom progress dialog for CSV -> binary conversion.
-    """
+    """Modal progress dialog shown while converting CSV signal data to binary."""
 
     cancelled = Signal()
 
@@ -25,17 +23,9 @@ class ConversionProgress(QDialog):
             parent
         )
 
-        # ---------------------------------------------------------
-        # COLORS
-        # ---------------------------------------------------------
-
         self.main_color = "#07576D"
         self.secondary_color = "#34949B"
         self.background_color = "#F7F9FA"
-
-        # ---------------------------------------------------------
-        # WINDOW
-        # ---------------------------------------------------------
 
         self.setWindowTitle(
             "Signal conversion"
@@ -54,10 +44,6 @@ class ConversionProgress(QDialog):
             False,
         )
 
-        # ---------------------------------------------------------
-        # MAIN LAYOUT
-        # ---------------------------------------------------------
-
         layout = QVBoxLayout(
             self
         )
@@ -72,10 +58,6 @@ class ConversionProgress(QDialog):
         layout.setSpacing(
             14
         )
-
-        # ---------------------------------------------------------
-        # TITLE
-        # ---------------------------------------------------------
 
         self.title_label = QLabel(
             "Converting signal"
@@ -95,10 +77,6 @@ class ConversionProgress(QDialog):
         layout.addWidget(
             self.title_label
         )
-
-        # ---------------------------------------------------------
-        # DESCRIPTION
-        # ---------------------------------------------------------
 
         self.description_label = QLabel(
             "Creating fast binary format for signal analysis"
@@ -121,10 +99,6 @@ class ConversionProgress(QDialog):
         layout.addWidget(
             self.description_label
         )
-
-        # ---------------------------------------------------------
-        # PROGRESS BAR
-        # ---------------------------------------------------------
 
         self.progress_bar = QProgressBar()
 
@@ -171,10 +145,6 @@ class ConversionProgress(QDialog):
             self.progress_bar
         )
 
-        # ---------------------------------------------------------
-        # INFO
-        # ---------------------------------------------------------
-
         self.info_label = QLabel(
             "Large signal files may take a moment."
         )
@@ -192,10 +162,6 @@ class ConversionProgress(QDialog):
         layout.addWidget(
             self.info_label
         )
-
-        # ---------------------------------------------------------
-        # CANCEL BUTTON
-        # ---------------------------------------------------------
 
         button_layout = QHBoxLayout()
 
@@ -255,10 +221,6 @@ class ConversionProgress(QDialog):
             button_layout
         )
 
-        # ---------------------------------------------------------
-        # DIALOG STYLE
-        # ---------------------------------------------------------
-
         self.setStyleSheet(
             f"""
             QDialog {{
@@ -266,10 +228,6 @@ class ConversionProgress(QDialog):
             }}
             """
         )
-
-    # -------------------------------------------------------------
-    # PROGRESS
-    # -------------------------------------------------------------
 
     def set_progress(
         self,
@@ -287,13 +245,10 @@ class ConversionProgress(QDialog):
             value
         )
 
-    # -------------------------------------------------------------
-    # CANCEL
-    # -------------------------------------------------------------
-
     def _cancel(
         self
     ):
+        # Disable immediately so duplicate clicks don't re-trigger cancellation
         self.cancel_button.setEnabled(
             False
         )
